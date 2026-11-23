@@ -14,8 +14,8 @@
  *
  * P2 U5 options (both optional):
  *   progress   a trainer-progress.js store; a completed practice run is recorded
- *              as "<group>:<lessonId>" (openings, traps or defence by the lesson's kind)
- *   listKind   "opening" | "trap" | "defence": the list shows that kind only
+ *              as "<group>:<lessonId>" (openings, traps, defence or tactics by the lesson's kind)
+ *   listKind   "opening" | "trap" | "defence" | "tactic": the list shows that kind only
  *              (the game's drawer passes "opening")
  *
  * The state lives in trainer-state.js (a pure reducer). This file builds the

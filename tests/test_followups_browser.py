@@ -1,5 +1,7 @@
 """Real Chromium checks for the 2026-11-15 UI follow-ups: header nickname,
 move saving/waiting progress, lobby refresh from the home icon, Share height."""
+import pytest
+
 from tests.test_game_screen import STATUS, TRAINER_MESSAGE, YOUR_MOVE, Cdp, Page, browser, live_server  # noqa: F401
 from tests.test_u1_polish_browser import _start_room, _two_players
 
@@ -72,8 +74,8 @@ def test_header_nickname_and_share_height(live_server, browser):
 def test_battery_lesson_is_listed_and_plays_to_mate(live_server, browser):
     page = Page(browser, "battery lesson")
     page.go(live_server + "/learn")
-    page.wait("!!document.querySelector('[data-testid=hub-tab-traps]')", what="the hub")
-    page.click("hub-tab-traps")
+    page.wait("!!document.querySelector('[data-testid=hub-tab-tactics]')", what="the hub")
+    page.click("hub-tab-tactics")  # moved from Traps to Tactics on 2026-11-23
     page.wait("!!document.querySelector('[data-testid=hub-action-battery-mate]')", what="the battery lesson in the list")
     page.click("hub-action-battery-mate")
     page.wait("document.querySelector('[data-testid=trainer-name]')?.textContent === 'Batteries: queen and bishop mate'", what="the lesson")
@@ -86,6 +88,29 @@ def test_battery_lesson_is_listed_and_plays_to_mate(live_server, browser):
         page.wait(YOUR_MOVE, what=f"the learner's turn after {reply}")
     page.move("d3h7")
     page.wait(f"{TRAINER_MESSAGE}.startsWith('Line complete')", what="the mate completes the line")
+    assert page.problems() == []
+
+
+@pytest.mark.parametrize(("lesson_id", "name", "line"), [
+    ("fork-knight", "Forks: the knight fork", [("d5c7", "Kd7"), ("c7a8", None)]),
+    ("pin-the-queen", "Pins: pin the queen to the king", [("e2c4", "Qxc4"), ("b3c4", None)]),
+    ("skewer-rook", "Skewers: the rook on the rank", [("a1a6", "Kd5"), ("a6g6", None)]),
+])
+def test_a_tactic_lesson_is_on_the_tactics_tab_and_plays_to_the_end(live_server, browser, lesson_id, name, line):
+    """2026-11-23: the guided fork, pin and skewer lessons are practised on the real board."""
+    page = Page(browser, f"{lesson_id} lesson", viewport=(390, 844, True))
+    page.go(live_server + "/learn/tactics")
+    page.wait(f"!!document.querySelector('[data-testid=hub-action-{lesson_id}]')", what=f"{lesson_id} in the Tactics tab")
+    page.click(f"hub-action-{lesson_id}")
+    page.wait(f"document.querySelector('[data-testid=trainer-name]')?.textContent === '{name}'", what="the lesson")
+    page.click("trainer-practise")
+    page.wait(YOUR_MOVE, what="the learner's first move")
+    for uci, reply in line:
+        page.move(uci)
+        if reply:
+            page.wait(f"{TRAINER_MESSAGE}.includes('{reply}')", what=f"the trainer's reply {reply}")
+            page.wait(YOUR_MOVE, what=f"the learner's turn after {reply}")
+    page.wait(f"{TRAINER_MESSAGE}.startsWith('Line complete')", what="the line completes")
     assert page.problems() == []
 
 

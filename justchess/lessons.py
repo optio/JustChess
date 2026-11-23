@@ -31,7 +31,8 @@ lock, so readers never see half a catalog.
 so it cannot report repetition draws.
 
 Lesson kinds (P2 U5, BR1.1, BR1.2): a lesson file may carry ``kind`` with one
-of ``opening``, ``trap`` or ``defence``. A file without it is an opening, so
+of ``opening``, ``trap``, ``defence`` or (2026-11-23) ``tactic``, shown on the
+hub's Tactics tab above the puzzle sets. A file without it is an opening, so
 older files keep working; any other value skips the file like any other rule
 break. The kind is part of the lesson and of its summary, and
 ``LessonCatalog.summaries(kind)`` lists one kind only.
@@ -66,7 +67,7 @@ NAME_MAX = 80
 NOTE_MAX = 280
 START_POS = "startpos"
 SIDES = ("white", "black")
-KINDS = ("opening", "trap", "defence")
+KINDS = ("opening", "trap", "defence", "tactic")
 DEFAULT_KIND = "opening"
 KNOWN_FIELDS = frozenset({"name", "kind", "aliases", "eco", "side", "start", "moves", "objectives"})
 MOVE_FIELDS = frozenset({"san", "uci", "note", "alternatives"})
@@ -243,7 +244,7 @@ def _kind(value: Any) -> str:
     if value is None:
         return DEFAULT_KIND
     if not is_kind(value):
-        raise LessonError("kind must be 'opening', 'trap' or 'defence'")
+        raise LessonError("kind must be 'opening', 'trap', 'defence' or 'tactic'")
     return value
 
 

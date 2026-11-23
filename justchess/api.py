@@ -58,7 +58,7 @@ writes nothing, and neither tokens nor room codes from the body are logged.
 
 Trainer (P2 U5, W3, BR1.2, BR2.4):
 
-- ``GET /api/lessons?kind=opening|trap|defence`` lists one kind; any other
+- ``GET /api/lessons?kind=opening|trap|defence|tactic`` lists one kind; any other
   value is 400 "Unknown lesson kind". Without ``kind`` every lesson is listed.
 - The puzzle store (``justchess.puzzles``, folder ``puzzles_dir``, else
   ``JUSTCHESS_PUZZLES_DIR``, else ``puzzles/``) is loaded once at start-up.

@@ -18,7 +18,7 @@
  * is never logged as an error.
  *
  * P2 U5 (trainer hub and puzzles), same answer shape:
- *   api.list({ signal, kind })              kind "opening" | "trap" | "defence" adds ?kind=
+ *   api.list({ signal, kind })              kind "opening" | "trap" | "defence" | "tactic" adds ?kind=
  *   api.themes({ signal })                  -> [{ theme, label, count }]
  *   api.puzzles(theme, { signal })          -> [{ id, rating }]
  *   api.puzzle(theme, id, { signal })       -> detail (no solution)
@@ -33,7 +33,7 @@ export const LESSON_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
 export const UCI_PATTERN = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 export const NOT_FOUND = "Lesson not found";
 export const ILLEGAL_MOVE = "Illegal move";
-export const KINDS = Object.freeze(["opening", "trap", "defence"]);
+export const KINDS = Object.freeze(["opening", "trap", "defence", "tactic"]);
 export const THEMES = Object.freeze(["fork", "pin", "skewer", "discoveredAttack", "mateIn1", "mateIn2"]);
 export const PUZZLE_ID = /^[0-9A-Za-z]{5}$/;
 export const PUZZLE_NOT_FOUND = "Puzzle not found";

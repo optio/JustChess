@@ -238,10 +238,11 @@ Open a lesson from the hub's Openings, Traps or Defence tab, or open `/learn/{id
 - **Walkthrough:** Next plays each move with its note beside the scoresheet row; Back and Restart step back.
 - **Practise:** you play the lesson's side (switch with **Practise as White / Black**) and the trainer plays the replies. **Hint** marks the piece to move. After 3 misses on a move, a dashed arrow shows it, with its note. An illegal move is refused as illegal. A legal move off the line is shown as "Legal, but not this line", with **Keep playing freely** (both sides, not part of the lesson) or **Back to the line**.
 
-The app ships 19 lessons in `lessons/`:
+The app ships 25 lessons in `lessons/`:
 
 - **Openings (10):** `italian`, `monte-carlo`, `ruy-lopez`, `sicilian`, `french`, `caro-kann`, `queens-gambit`, `london`, `kings-indian`, `scandinavian`.
-- **Traps (5):** `legals-mate`, `fried-liver`, `fishing-pole`, `englund-gambit-trap`, and `battery-mate`, a beginner lesson on batteries (two pieces lined up on one diagonal, file or rank). It starts from a middlegame position, not the opening.
+- **Traps (4):** `legals-mate`, `fried-liver`, `fishing-pole`, `englund-gambit-trap`.
+- **Tactics (7, kind `tactic`, listed on the Tactics tab above the puzzle sets):** forks (`fork-knight`, a knight fork of king and rook; `fork-trick`, the pawn fork trick in the Italian Four Knights, as Black), pins (`pin-win-piece`, a pawn attacks a pinned knight; `pin-the-queen`, a guarded bishop pins the queen to the king), skewers (`skewer-bishop`, king and queen; `skewer-rook`, along a rank) and `battery-mate` (two pieces lined up on one diagonal, file or rank). All but the fork trick start from a middlegame or endgame position; every learner move was checked with Stockfish 19.
 - **Defence (4):** `scholars-mate-defence`, `fried-liver-defence`, `early-queen-raids`, `wayward-queen`.
 
 The lines are standard theory and the notes are written for JustChess. `tests/test_lessons.py` loads every file and fails on any skip.
@@ -250,7 +251,7 @@ The lines are standard theory and the notes are written for JustChess. `tests/te
 
 ```yaml
 name: Caro-Kann Defence          # required, at most 80 characters
-kind: opening                    # optional: opening (default), trap or defence; picks the hub tab
+kind: opening                    # optional: opening (default), trap, defence or tactic; picks the hub tab
 aliases: [Caro-Kann]             # optional list
 eco: B10                         # optional; a letter A-E and two digits, only when verified
 side: black                      # required: the side the learner practises by default
@@ -261,7 +262,7 @@ moves:                           # required: 1 to 60 moves, in order from the st
     note: White takes the centre.  # required, at most 280 characters
   - san: c6
     note: Black prepares d5, keeping the light-squared bishop free.
-    alternatives:                # optional: other good moves, shown as "Also good"
+    alternatives:                # optional: other GOOD moves, shown as "Also good" (explain wrong tries in the note)
       - san: e5
         note: The open game.
 objectives:                      # optional: shown before the walkthrough and at the end
@@ -270,7 +271,7 @@ objectives:                      # optional: shown before the walkthrough and at
 
 Unknown fields are refused (so a typo is reported, not ignored). Files over 64 KB, symlinks and anything that is not a regular file are skipped. YAML is read with `yaml.safe_load` only.
 
-The routes: `GET /api/lessons` lists the lessons (id, name, kind, aliases, eco, side, number of moves; `?kind=opening|trap|defence` lists one kind, any other value is 400), `GET /api/lessons/{id}` returns one with its steps (each with `fenBefore`, `fenAfter`, `legalBefore`, `san`, `uci`, `note`), and `POST /api/position/move` with `{fen, uci}` plays a free-play move. That last route keeps no state, so it cannot report repetition draws.
+The routes: `GET /api/lessons` lists the lessons (id, name, kind, aliases, eco, side, number of moves; `?kind=opening|trap|defence|tactic` lists one kind, any other value is 400), `GET /api/lessons/{id}` returns one with its steps (each with `fenBefore`, `fenAfter`, `legalBefore`, `san`, `uci`, `note`), and `POST /api/position/move` with `{fen, uci}` plays a free-play move. That last route keeps no state, so it cannot report repetition draws.
 
 ## Stockfish
 

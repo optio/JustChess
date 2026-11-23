@@ -1,0 +1,56 @@
+# Forks with a pawn: the "fork trick" in the Italian Four Knights. Black gives
+# a knight for the e4 pawn, then wins it back with a pawn fork on d5.
+# Line (checked with python-chess and Stockfish 19):
+# 1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.Nc3 Nxe4 5.Nxe4 d5 6.Bd3 dxe4 7.Bxe4 Bd6.
+# Schema: see "Opening lessons" in README.md. Every move needs a note.
+name: "Forks: the pawn fork trick"
+kind: tactic
+aliases:
+  - Fork trick
+  - Pawn fork
+side: black
+moves:
+  - san: e4
+    note: White takes the centre with the king's pawn.
+  - san: e5
+    note: Black answers in the centre.
+  - san: Nf3
+    note: The knight attacks e5 and develops.
+  - san: Nc6
+    note: Black defends e5 with a knight.
+  - san: Bc4
+    note: The bishop aims at f7, the weakest square near Black's king.
+  - san: Nf6
+    note: Black develops and attacks the e4 pawn.
+  - san: Nc3
+    note: >-
+      White defends e4 with a knight. Note the c4 bishop and the e4 square:
+      a black pawn on d5 would attack both at once.
+  - san: Nxe4
+    note: >-
+      The fork trick. Black takes the e4 pawn, offering the knight. It looks
+      like a blunder, but Black has a fork ready.
+  - san: Nxe4
+    note: White takes the knight. Black is a piece down, for now.
+  - san: d5
+    note: >-
+      A pawn fork! The d5 pawn attacks the bishop on c4 and the knight on e4.
+      A pawn is the cheapest piece, so whatever White saves, Black wins the
+      other back. Developing with Be7 instead would just leave Black a piece
+      down.
+  - san: Bd3
+    note: >-
+      White saves the bishop and keeps defending the knight, but the knight
+      itself is lost.
+  - san: dxe4
+    note: Black takes the knight and wins the piece back.
+  - san: Bxe4
+    note: White takes the pawn back. Material is level again.
+  - san: Bd6
+    note: >-
+      Black defends e5 and develops. Black has a free, active game: the fork
+      trick turned a quiet opening into an easy position.
+objectives:
+  - A pawn that attacks two pieces at once is the cheapest fork of all.
+  - Watch for two enemy pieces standing next to each other on the same rank.
+  - A "sacrifice" is fine when you can count your way to getting the material back.

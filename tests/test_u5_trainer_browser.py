@@ -6,7 +6,8 @@ with its own Uvicorn whose ``JUSTCHESS_PUZZLES_DIR`` is the fixture set from
 shipped ``lessons/`` folder. Skipped, with the reason, when Chromium is missing.
 
 * The hub's tabs switch by keyboard (Right, End, Home, Left wrapping), the
-  Tactics tab lists the six themes with the Lichess credit, and the selected
+  Tactics tab lists the guided tactic lessons, then the six themes with the
+  Lichess credit, and the selected
   tab is remembered after a reload.
 * A fixture mate-in-1 is solved through the real board: Hint highlights the
   piece, the mating move says "Solved", and back on the hub the Tactics count
@@ -83,12 +84,15 @@ def test_hub_tabs_work_by_keyboard_and_tactics_lists_its_themes(trainer_server: 
         "one tab in the tab order"
 
     page.click("hub-tab-tactics")
-    page.wait("document.querySelectorAll('[data-testid=hub-rows] li').length === 6", what="six theme rows")
+    page.wait("document.querySelectorAll('[data-testid=hub-rows] li').length === 13", what="seven lessons and six theme rows")
     rows = page.js("[...document.querySelectorAll('[data-testid=hub-rows] li')].map((li) => li.dataset.testid)")
-    assert rows == [f"hub-row-{t}" for t in ("fork", "pin", "skewer", "discoveredAttack", "mateIn1", "mateIn2")]
+    lessons = ("battery-mate", "fork-knight", "fork-trick", "pin-win-piece", "pin-the-queen", "skewer-bishop", "skewer-rook")
+    themes = ("fork", "pin", "skewer", "discoveredAttack", "mateIn1", "mateIn2")
+    assert rows == [f"hub-row-{t}" for t in lessons + themes], "the guided lessons first, then the puzzle sets"
+    assert page.js("document.querySelector('[data-testid=hub-action-fork-knight]').textContent") == "Learn"
     assert page.js("document.querySelector('[data-testid=hub-row-fork] .hub-row-subtitle').textContent") == "2 puzzles · 0 solved"
     assert page.js("document.querySelector('[data-testid=hub-credit]').textContent") == CREDIT
-    assert page.js("document.querySelector('[data-testid=hub-count-tactics]').textContent") == "0/12"
+    assert page.js("document.querySelector('[data-testid=hub-count-tactics]').textContent") == "0/19"
 
     page.go(trainer_server + "/learn")
     page.wait(f"{SELECTED} === 'tactics'", what="the remembered Tactics tab after a reload")
@@ -118,7 +122,7 @@ def test_a_fixture_puzzle_is_solved_and_counted(trainer_server: str, browser: Cd
     page.click("puzzle-back")
     page.wait("location.pathname === '/learn/tactics' && !!document.querySelector('[data-testid=hub-row-mateIn1]')",
               what="the hub's Tactics tab")
-    page.wait("document.querySelector('[data-testid=hub-count-tactics]').textContent === '1/12'", what="one solved puzzle")
+    page.wait("document.querySelector('[data-testid=hub-count-tactics]').textContent === '1/19'", what="one solved puzzle")
     assert page.js("document.querySelector('[data-testid=hub-row-mateIn1] .hub-row-subtitle').textContent") == \
         "2 puzzles · 1 solved"
 

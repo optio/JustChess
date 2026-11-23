@@ -88,14 +88,14 @@ def test_every_shipped_p2_lesson_loads_annotated_with_its_kind_and_length() -> N
             assert len(lesson["steps"]) >= (6 if kind == "trap" else 8), lesson_id
             assert all(step["note"].strip() for step in lesson["steps"]), lesson_id
             assert lesson["objectives"], f"{lesson_id} has objectives"
-    assert {item["id"] for item in catalog.summaries("trap")} == NEW_LESSONS["trap"] | {"battery-mate"}
+    assert {item["id"] for item in catalog.summaries("trap")} == NEW_LESSONS["trap"]
 
 
 def test_battery_lesson_starts_from_its_position_and_ends_in_mate() -> None:
     """2026-11-15 follow-up: a beginner lesson on batteries (pieces lined up on one diagonal, file or rank)."""
     catalog = load_catalog(ROOT / "lessons")
     lesson = catalog.lessons["battery-mate"]
-    assert (lesson["kind"], lesson["side"]) == ("trap", "white")
+    assert (lesson["kind"], lesson["side"]) == ("tactic", "white")  # moved to the Tactics tab on 2026-11-23
     assert [step["san"] for step in lesson["steps"]] == ["Qd3", "Nf6", "Rfe1", "Ng4", "Qxh7#"]
     board = chess.Board(lesson["start"])
     for step in lesson["steps"]:
@@ -104,8 +104,48 @@ def test_battery_lesson_starts_from_its_position_and_ends_in_mate() -> None:
     assert board.is_checkmate()
     assert any("battery" in step["note"].lower() for step in lesson["steps"])
     assert any("file" in objective or "rank" in objective for objective in lesson["objectives"])
-    first = lesson["steps"][0]
-    assert {alt["san"] for alt in first["alternatives"]} == {"Bxh7", "Qh5"}
+    # Alternatives are shown as "Also good"; the wrong tries are explained in the notes instead.
+    assert all(not step["alternatives"] for step in lesson["steps"])
+    assert "Bxh7" in lesson["steps"][0]["note"] and "Qh5" in lesson["steps"][0]["note"]
+
+
+TACTIC_LESSONS = {  # 2026-11-23: guided lessons on the Tactics tab, lines checked with Stockfish 19
+    "fork-knight": ["Nc7+", "Kd7", "Nxa8"],
+    "fork-trick": ["e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6", "Nc3", "Nxe4", "Nxe4", "d5", "Bd3", "dxe4", "Bxe4", "Bd6"],
+    "pin-win-piece": ["f4", "f6", "fxe5"],
+    "pin-the-queen": ["Bc4", "Qxc4", "bxc4"],
+    "skewer-bishop": ["Ba4+", "Kd6", "Bxe8"],
+    "skewer-rook": ["Ra6+", "Kd5", "Rxg6"],
+}
+TACTIC_WINS = {  # what the learner's side has won by the end of the line (material in pawns, learner minus opponent)
+    "fork-knight": 5, "pin-win-piece": 3, "pin-the-queen": 3, "skewer-bishop": 3, "skewer-rook": 5,
+}
+VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
+
+
+def _material(board: chess.Board, colour: chess.Color) -> int:
+    return sum(VALUES.get(piece.piece_type, 0) * (1 if piece.color == colour else -1) for piece in board.piece_map().values())
+
+
+def test_the_tactic_lessons_load_on_the_tactics_tab_and_win_material() -> None:
+    catalog = load_catalog(ROOT / "lessons")
+    assert catalog.problems == (), catalog.problems
+    assert {item["id"] for item in catalog.summaries("tactic")} == set(TACTIC_LESSONS) | {"battery-mate"}
+    for lesson_id, line in TACTIC_LESSONS.items():
+        lesson = catalog.lessons[lesson_id]
+        assert lesson["kind"] == "tactic" and lesson["objectives"], lesson_id
+        assert [step["san"] for step in lesson["steps"]] == line, lesson_id
+        assert all(step["note"].strip() and not step["alternatives"] for step in lesson["steps"]), lesson_id
+        side = chess.WHITE if lesson["side"] == "white" else chess.BLACK
+        board = chess.Board() if lesson["start"] == "startpos" else chess.Board(lesson["start"])
+        before = _material(board, side)
+        for step in lesson["steps"]:
+            board.push_uci(step["uci"])
+        assert board.turn != side, f"{lesson_id} ends with the learner's move"
+        if lesson_id in TACTIC_WINS:
+            assert _material(board, side) - before >= TACTIC_WINS[lesson_id], lesson_id
+        else:  # the fork trick: Black gives a knight and wins it back, material level
+            assert _material(board, side) == before == 0, lesson_id
 
 
 def test_missing_required_field_is_skipped_with_its_reason(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -246,10 +286,10 @@ def test_an_unknown_kind_skips_the_file_with_its_reason(tmp_path: Path, caplog: 
         catalog = load_catalog(tmp_path)
     assert set(catalog.lessons) == {"good"}, "valid files still load"
     assert reasons(catalog) == {
-        "odd.yaml": "kind must be 'opening', 'trap' or 'defence'",
-        "number.yaml": "kind must be 'opening', 'trap' or 'defence'",
+        "odd.yaml": "kind must be 'opening', 'trap', 'defence' or 'tactic'",
+        "number.yaml": "kind must be 'opening', 'trap', 'defence' or 'tactic'",
     }
-    assert "Skipped lesson file odd.yaml: kind must be 'opening', 'trap' or 'defence'" in caplog.text
+    assert "Skipped lesson file odd.yaml: kind must be 'opening', 'trap', 'defence' or 'tactic'" in caplog.text
 
 
 def test_summaries_filter_by_kind_and_counts_cover_every_kind(tmp_path: Path) -> None:
@@ -257,7 +297,7 @@ def test_summaries_filter_by_kind_and_counts_cover_every_kind(tmp_path: Path) ->
     write(tmp_path, "two.yaml", GOOD_YAML.replace("Test Opening", "Second") + "kind: opening\n")
     write(tmp_path, "snare.yaml", GOOD_YAML.replace("Test Opening", "Snare") + "kind: trap\n")
     catalog = load_catalog(tmp_path)
-    assert catalog.counts_by_kind() == {"opening": 2, "trap": 1, "defence": 0}
+    assert catalog.counts_by_kind() == {"opening": 2, "trap": 1, "defence": 0, "tactic": 0}
     assert [item["id"] for item in catalog.summaries("opening")] == ["two", "one"]
     assert [item["id"] for item in catalog.summaries("trap")] == ["snare"]
     assert catalog.summaries("defence") == []

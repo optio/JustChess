@@ -1,0 +1,29 @@
+# Skewers: attack a valuable piece that must move and expose the one behind.
+# The bishop checks the king on c6 from a4; the queen on e8 is behind it.
+# Line (checked with python-chess and Stockfish 19): 1.Ba4+ Kd6 2.Bxe8.
+# Schema: see "Opening lessons" in README.md. Every move needs a note.
+name: "Skewers: king and queen"
+kind: tactic
+aliases:
+  - Bishop skewer
+side: white
+start: "4q3/p4ppp/2k5/8/8/2P5/PP3PPP/3B2K1 w - - 0 30"
+moves:
+  - san: Ba4+
+    note: >-
+      Skewer! The bishop checks the king along the a4-e8 diagonal, and the
+      queen stands behind the king on the same line. The king must step
+      away, and then the queen is open to capture.
+  - san: Kd6
+    note: >-
+      Black has to move the king. Blocking with the queen on d7 would only
+      give her away for the bishop (Bxd7+), and nothing can take the bishop.
+  - san: Bxe8
+    note: >-
+      The bishop takes the queen. Black was a queen up; now White is a piece
+      up. A skewer is a pin turned around: the more valuable piece is in
+      front, so it has to move.
+objectives:
+  - A skewer attacks a valuable piece with a less valuable one standing behind it.
+  - "Checks make the best skewers: the king must move and leave the piece behind."
+  - Keep your king and queen off the same line when an enemy bishop, rook or queen is around.

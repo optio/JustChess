@@ -1,0 +1,28 @@
+# Skewers on a rank: the rook checks the king on c6 from a6 and wins the rook
+# on g6 behind it. Line (checked with python-chess and Stockfish 19):
+# 1.Ra6+ Kd5 2.Rxg6.
+# Schema: see "Opening lessons" in README.md. Every move needs a note.
+name: "Skewers: the rook on the rank"
+kind: tactic
+aliases:
+  - Rook skewer
+side: white
+start: "8/8/2k3r1/4p3/8/8/5PPP/R5K1 w - - 0 35"
+moves:
+  - san: Ra6+
+    note: >-
+      Skewer along the sixth rank. The rook checks the king on c6, and the
+      black rook on g6 stands behind it on the same rank. The king is too far
+      away to take the rook on a6.
+  - san: Kd5
+    note: >-
+      The king has to leave the sixth rank, and the rook on g6 is left
+      unprotected.
+  - san: Rxg6
+    note: >-
+      White wins the rook. In endgames, watch for checks along a rank or
+      file: a king and a rook on the same line are an easy target.
+objectives:
+  - Rooks skewer along ranks and files, bishops along diagonals, queens along both.
+  - Check the king first; the piece behind it falls next.
+  - Before you check, make sure the king cannot simply take your checking piece.

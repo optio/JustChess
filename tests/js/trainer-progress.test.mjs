@@ -47,8 +47,10 @@ test("counts are per group, and per theme for tactics", () => {
   assert.equal(progress.countDone("tactics", "fork"), 2);
   assert.equal(progress.countDone("tactics", "mateIn1"), 0);
   assert.equal(progress.countDone("defence"), 1);
-  assert.deepEqual([groupOfKind("opening"), groupOfKind("trap"), groupOfKind("defence"), groupOfKind("x")],
-    ["openings", "traps", "defence", null]);
+  assert.deepEqual([groupOfKind("opening"), groupOfKind("trap"), groupOfKind("defence"), groupOfKind("tactic"), groupOfKind("x")],
+    ["openings", "traps", "defence", "tactics", null]);
+  progress.markDone("tactics", "fork-knight"); // a tactic lesson: no colon, so never counted in a theme
+  assert.equal(progress.countDone("tactics", "fork"), 2);
 });
 
 test("without storage nothing is kept, nothing throws, and no progress is shown", () => {

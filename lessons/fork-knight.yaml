@@ -1,0 +1,30 @@
+# Forks: one piece attacks two things at once. A beginner lesson from a
+# queenless middlegame: the knight on d5 forks king and rook from c7.
+# Line (checked with python-chess and Stockfish 19): 1.Nc7+ Kd7 2.Nxa8.
+# Schema: see "Opening lessons" in README.md. Every move needs a note.
+name: "Forks: the knight fork"
+kind: tactic
+aliases:
+  - Knight fork
+  - Family fork
+side: white
+start: "r3kb1r/pp3ppp/2n1b3/3N4/8/8/PPP2PPP/R1B1KB1R w KQkq - 0 10"
+moves:
+  - san: Nc7+
+    note: >-
+      Fork! From c7 the knight checks the king on e8 and attacks the rook on
+      a8 at the same time. Black must answer the check, so the rook cannot be
+      saved. Nf6+ would not work: the g7 pawn simply takes the knight.
+  - san: Kd7
+    note: >-
+      Black gets out of check. The king even attacks the knight on c7, but
+      it is too late: White moves first.
+  - san: Nxa8
+    note: >-
+      White wins a whole rook for nothing. Knights are the best forking
+      pieces: their jump cannot be blocked, and a knight check can only be
+      answered by moving the king or capturing the knight.
+objectives:
+  - Look for squares where one piece attacks two targets at once.
+  - A fork that starts with check wins, because the opponent must deal with the check first.
+  - Before you jump in, make sure the forking square is not guarded.

@@ -4,7 +4,7 @@
 # Line (verified with python-chess): 1.Qd3 Nf6 2.Rfe1 Ng4 3.Qxh7#.
 # Schema: see "Opening lessons" in README.md. Every move needs a note.
 name: "Batteries: queen and bishop mate"
-kind: trap
+kind: tactic
 aliases:
   - Battery
   - Queen and bishop battery
@@ -13,33 +13,19 @@ start: "r1br3k/pp1n1ppp/1qp5/8/8/2P5/PPB2PPP/R2Q1RK1 w - - 0 14"
 moves:
   - san: Qd3
     note: >-
-      Form a battery. The queen steps in front of the bishop on the same
-      diagonal (c2-d3-e4-f5-g6-h7). The queen attacks h7 and the bishop backs
-      it up, so Qxh7 would be checkmate.
-    alternatives:
-      - san: Bxh7
-        note: >-
-          Too soon. The bishop alone is taken by the king. Put the queen in
-          front first, so the bishop supports her instead.
-      - san: Qh5
-        note: >-
-          The queen attacks h7 from the side, but nothing supports her there:
-          the king or a knight on f6 would deal with it. Line her up with the
-          bishop instead.
+      Form a battery: the queen steps in front of the bishop on the c2-h7
+      diagonal, so Qxh7 would be mate. Bxh7 first is too soon (the king just
+      takes it), and Qh5 attacks h7 with no support.
   - san: Nf6
     note: >-
       Good defence. The knight on f6 guards h7. Moving g6 or f5 to block the
       diagonal also works; h6 would not, because Qh7 is still mate.
   - san: Rfe1
     note: >-
-      Bring a rook to the open e-file. Rooks form batteries too: two rooks, or
-      a queen and a rook, on the same file or rank hit the same squares twice.
-    alternatives:
-      - san: Qxh7+
-        note: >-
-          Not yet: the knight on f6 guards h7 and simply takes your queen. A
-          battery only wins when it attacks a square more times than it is
-          defended.
+      Bring a rook to the open e-file; rooks form batteries on files and ranks
+      too. Not Qxh7+ yet: the f6 knight guards h7 and takes the queen. A
+      battery wins only when it attacks a square more often than it is
+      defended.
   - san: Ng4
     note: >-
       A mistake. The knight goes after f2 and h2, but it stops guarding h7.

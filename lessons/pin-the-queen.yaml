@@ -1,0 +1,29 @@
+# Pins: pin the queen to the king. The bishop on c4 pins the black queen on
+# e6 to the king on g8; the pawn on b3 guards the bishop, so taking it costs
+# the queen. Line (checked with python-chess and Stockfish 19): 1.Bc4 Qxc4 2.bxc4.
+# Schema: see "Opening lessons" in README.md. Every move needs a note.
+name: "Pins: pin the queen to the king"
+kind: tactic
+aliases:
+  - Queen pin
+side: white
+start: "r4rk1/pp4pp/2n1q3/5p2/8/1PN5/P1P1BPPP/R2Q1RK1 w - - 0 12"
+moves:
+  - san: Bc4
+    note: >-
+      Pin! The bishop on c4, the queen on e6 and the king on g8 stand on one
+      diagonal. The queen cannot step off it, and the b3 pawn guards the
+      bishop, so the queen can only take it and be taken.
+  - san: Qxc4
+    note: >-
+      Black's best. The queen may only move along the diagonal, and Qd5 or
+      Qf7 lose her too (Nxd5, Bxf7+), so she takes the bishop and at least
+      gets a piece for herself.
+  - san: bxc4
+    note: >-
+      White gave a bishop and won the queen. The guard on b3 made the pin
+      work: an unguarded bishop would simply have been taken for free.
+objectives:
+  - Line up your bishop, rook or queen with an enemy piece and the king behind it.
+  - Make sure the pinning piece is guarded, or the pinned piece may just take it.
+  - "Pins against the king are the strongest: the pinned piece may not move at all."

@@ -23,9 +23,9 @@ export const MAX_ENTRIES = 5000;
 export const GROUPS = Object.freeze(["openings", "traps", "endgames", "tactics", "defence"]);
 const ITEM_ID = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,80}$/;
 
-/** The progress group of a lesson kind (opening -> openings, trap -> traps, defence -> defence). */
+/** The progress group of a lesson kind (opening -> openings, trap -> traps, defence -> defence, tactic -> tactics). */
 export function groupOfKind(kind) {
-  return { opening: "openings", trap: "traps", defence: "defence" }[kind] || null;
+  return { opening: "openings", trap: "traps", defence: "defence", tactic: "tactics" }[kind] || null;
 }
 
 function sanitize(raw) {

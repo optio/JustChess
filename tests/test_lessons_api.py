@@ -169,6 +169,7 @@ def test_the_kind_filter_lists_one_kind(client: TestClient, lessons_dir: Path) -
     assert [item["id"] for item in client.get("/api/lessons?kind=trap").json()] == ["snare"]
     assert [item["id"] for item in client.get("/api/lessons?kind=opening").json()] == ["alpha", "zebra"]
     assert client.get("/api/lessons?kind=defence").json() == []
+    assert client.get("/api/lessons?kind=tactic").json() == [], "2026-11-23: tactic is a known kind"
     assert [item["id"] for item in client.get("/api/lessons").json()] == ["alpha", "snare", "zebra"], "no kind: all"
 
 

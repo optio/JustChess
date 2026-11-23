@@ -1,0 +1,29 @@
+# Pins: a piece that cannot move without exposing something more valuable.
+# The rook on e1 pins the knight on e5 to the king on e8; a pawn attacks it.
+# Line (checked with python-chess and Stockfish 19): 1.f4 f6 2.fxe5.
+# Schema: see "Opening lessons" in README.md. Every move needs a note.
+name: "Pins: attack the pinned piece"
+kind: tactic
+aliases:
+  - Absolute pin
+  - Pin and win
+side: white
+start: "4k2r/ppp2ppp/3p4/4n3/8/8/PPPB1PPP/4R1K1 w - - 0 20"
+moves:
+  - san: f4
+    note: >-
+      The rook on e1 pins the knight to the king: the knight is not allowed
+      to move off the e-file. So attack it with the cheapest piece, a pawn.
+      Rxe5+? would give the rook for the knight, because the d6 pawn defends.
+  - san: f6
+    note: >-
+      Black adds a second defender. It does not help: a pinned piece that is
+      attacked by a pawn is lost however many times it is defended.
+  - san: fxe5
+    note: >-
+      The pawn takes the knight. Black can take back on e5, but White has
+      won a knight for a pawn: rook and bishop against a lone rook.
+objectives:
+  - A pinned piece is stuck. Attack it, ideally with a pawn.
+  - A pin to the king is absolute; the pinned piece may not move at all.
+  - Count the defenders before you capture a pinned piece yourself.

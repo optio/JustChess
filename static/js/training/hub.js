@@ -18,7 +18,8 @@
  * Tabs follow the ARIA tablist pattern: one tab in the tab order, Left/Right
  * move (wrapping), Home/End jump, and the selection follows focus. Each tab
  * reads "<label> <solved>/<total>". Lesson tabs load GET /api/lessons?kind=...;
- * the Tactics tab loads GET /api/puzzles, one row per theme
+ * the Tactics tab lists the tactic lessons (kind "tactic") and then loads
+ * GET /api/puzzles, one row per theme
  * ("300 puzzles · 12 solved"), its total is the sum over the themes, and the
  * Lichess credit sits under its list (BR3.3). Every tab loads at start so all
  * counts are shown; a tab registered with its own load() (U6) is loaded the
@@ -103,14 +104,25 @@ function lessonLoader(tabId, kind) {
   };
 }
 
-/** Built-in loader for Tactics: one row per theme; the tab total is the sum of puzzles. */
-async function tacticsLoader({ api, progress, signal, onOpenTheme }) {
-  const answer = await api.themes({ signal });
-  if (!answer.ok) return { error: answer.message, aborted: answer.aborted, rows: [], solved: 0, total: 0, credit: CREDIT };
-  if (answer.data.length === 0) return { rows: [], solved: 0, total: 0, note: NOT_INSTALLED, credit: CREDIT };
-  let solved = 0;
-  let total = 0;
-  const rows = answer.data.map((entry) => {
+/**
+ * Built-in loader for Tactics: the guided tactic lessons first (2026-11-23: forks,
+ * pins, skewers, batteries; "Learn"), then one row per puzzle theme ("Solve").
+ * The tab total is the lessons plus the puzzles. Puzzle progress keys are
+ * "tactics:<theme>:<id>" and lesson keys "tactics:<lessonId>" (no colon), so
+ * the per-theme counts never include a lesson.
+ */
+async function tacticsLoader({ api, progress, signal, onOpenTheme, onOpenLesson }) {
+  const [lessons, answer] = await Promise.all([lessonLoader("tactics", "tactic")({ api, progress, signal, onOpenLesson }),
+    api.themes({ signal })]);
+  const lessonPart = lessons.error ? { rows: [], solved: 0, total: 0 } : lessons;
+  if (!answer.ok) {
+    if (lessonPart.rows.length) return { ...lessonPart, note: answer.message, credit: CREDIT };
+    return { error: answer.message, aborted: answer.aborted, rows: [], solved: 0, total: 0, credit: CREDIT };
+  }
+  if (answer.data.length === 0) return { ...lessonPart, note: NOT_INSTALLED, credit: CREDIT };
+  let solved = lessonPart.solved;
+  let total = lessonPart.total;
+  const themeRows = answer.data.map((entry) => {
     const done = Math.min(safeCount(progress, "tactics", entry.theme), entry.count);
     solved += done;
     total += entry.count;
@@ -124,7 +136,7 @@ async function tacticsLoader({ api, progress, signal, onOpenTheme }) {
       onAction: () => onOpenTheme(entry.theme),
     };
   });
-  return { rows, solved, total, credit: CREDIT };
+  return { rows: [...lessonPart.rows, ...themeRows], solved, total, credit: CREDIT };
 }
 
 function loaderFor(tab) {
