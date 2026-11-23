@@ -158,6 +158,8 @@ test("a 202 keeps the request token in session storage, a reload polls it withou
     { token: REQUEST_TOKEN, slot: "B" });
   assert.deepEqual(seats.get(CODE), { token: REQUEST_TOKEN, slot: "B" });
   assert.equal(requests.get(CODE), null, "the session copy is dropped");
+  assert.deepEqual(settleRequest({ seats, requests, code: CODE, requestToken: REQUEST_TOKEN, status: "accepted", slot: "A" }),
+    { token: REQUEST_TOKEN, slot: "A" }, "2026-11-23: a takeover may give seat A");
 });
 
 test("busy, declined_recently and too many requests come back as refusals; a declined request leaves no seat", async () => {

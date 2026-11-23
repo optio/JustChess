@@ -72,7 +72,8 @@ def test_refusals_403_and_409(make_client):
     assert (busy.status_code, busy.json()["error"]) == (409, "busy")
     client.post(ANSWER.format(code=code), json={"token": token_a, "accept": True})
     by_b = client.post(ANSWER.format(code=code), json={"token": request_token, "accept": False})
-    assert (by_b.status_code, by_b.json()["detail"]) == (403, "Only the creator can do this")
+    # Online now: either seat may answer a watcher's takeover request (2026-11-23), but nothing is pending.
+    assert (by_b.status_code, by_b.json()["detail"]) == (409, "No pending request")
     again = client.post(MODE.format(code=code), json={"token": token_a, "mode": "pass_along"})
     assert (again.status_code, again.json()["detail"]) == (409, "A friend has already joined")
     assert client.post(STATUS.format(code="NOPE00"), json={"requestToken": request_token}).status_code == 404

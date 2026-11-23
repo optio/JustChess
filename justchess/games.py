@@ -585,7 +585,9 @@ class GameView:
             "computerLevel": room.computer_level,
             "lastCapture": self.last_capture,
             "counted": game.counted,
-            "joinRequest": dict(room.join_request) if room.join_request and viewer_slot == "A" else None,
+            # Seat A answers a pass-along request; either seat answers a watcher's takeover request.
+            "joinRequest": (dict(room.join_request) if room.join_request and viewer_slot is not None
+                            and (viewer_slot == "A" or room.mode == "online") else None),
             "computer": dict(room.computer) if room.computer is not None else None,
             "standIn": room.stand_in,
             "canSwitchSides": room.can_switch_side and viewer_slot == "A",

@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 
 import {
   JOINER_TEXT,
+  TAKEOVER_TEXT,
+  takeoverBannerText,
+  takeoverChoices,
   POLL_MS,
   PRACTICE_NOTE,
   STAND_IN_NOTE,
@@ -145,11 +148,56 @@ test("view model: seat A in pass-along always has the move, in baize, with the b
   assert.equal(view.yourMove, true);
   assert.deepEqual([view.board.interactive, view.board.legalMoves], [true, ["e7e5", "d7d5"]]);
   assert.deepEqual([view.status.text, view.status.tone], ["Pass-along: Black to move", "baize"]);
-  assert.deepEqual(view.joinRequest, { colour: "black", expiresAt: 123, expiresIn: 581 });
+  assert.deepEqual(view.joinRequest, { kind: "join", colour: "black", expiresAt: 123, expiresIn: 581 });
   assert.equal(viewModel({ ...BASE, joinRequest: { expiresAt: 1, expiresIn: 5 } }, { watching: true }).joinRequest, null);
 
   const waiting = viewModel({ ...BASE, mode: "waiting" });
   assert.deepEqual([waiting.yourMove, waiting.board.interactive], [false, false], "back to waiting: Black's side locks");
   const over = viewModel({ ...BASE, status: "finished", result: "0-1", endReason: "checkmate", legalMoves: [] });
   assert.deepEqual([over.status.text, over.status.sub], ["Practice game over", "Checkmate. Black wins."]);
+});
+
+// --- 2026-11-23: a watcher asks to play in an online room ---------------------------
+
+const ONLINE = {
+  ...BASE, mode: "online", counted: true, slot: "B", colour: "black", turn: "black",
+  seats: { A: { presence: "connected", colour: "white" }, B: { presence: "away", colour: "black" } },
+};
+
+test("takeover: either seated player gets the banner with three ways to accept, for their own colour", () => {
+  const request = { expiresAt: 50, expiresIn: 300 };
+  assert.deepEqual(viewModel({ ...ONLINE, joinRequest: request }).joinRequest,
+    { kind: "takeover", colour: "black", expiresAt: 50, expiresIn: 300 }, "seat B answers too");
+  assert.equal(viewModel({ ...ONLINE, slot: "A", colour: "white", joinRequest: request }).joinRequest.colour, "white");
+  assert.equal(viewModel({ ...ONLINE, slot: null, colour: null, joinRequest: request }).joinRequest, null, "never a watcher");
+  assert.deepEqual(takeoverChoices("black"), [
+    { choice: "opponent", label: "Give them White (replaces your opponent)" },
+    { choice: "switch", label: "Give them Black, I'll play White" },
+    { choice: "watch", label: "Give them Black, I'll watch" },
+  ]);
+  assert.equal(takeoverBannerText(61), "Someone watching wants to play. Choose who they replace. Expires in 1:01.");
+});
+
+test("takeover: a watcher is told they watch, may ask to play, and sees how the request went", () => {
+  const watcher = { ...ONLINE, slot: null, colour: null, legalMoves: [] };
+  const view = viewModel(watcher, { watching: true });
+  assert.deepEqual([view.status.text, view.status.sub], ["You're watching", "White played e4. Black to move."]);
+  assert.equal(view.board.interactive, false);
+  assert.deepEqual(view.takeover, { ask: true, text: null });
+  assert.deepEqual(viewModel(watcher, { watching: true, takeover: { phase: "waiting" } }).takeover,
+    { ask: false, text: TAKEOVER_TEXT.waiting });
+  assert.deepEqual(viewModel(watcher, { watching: true, takeover: { phase: "declined" } }).takeover,
+    { ask: true, text: "The players declined. You can ask again later." });
+  assert.equal(viewModel(ONLINE).takeover, null, "a seated player never asks");
+  assert.equal(viewModel({ ...watcher, mode: "computer", computer: { state: "idle" } }, { watching: true }).takeover, null,
+    "no takeover of a computer game");
+  const over = viewModel({ ...watcher, status: "finished", result: "1-0", endReason: "resigned" }, { watching: true });
+  assert.equal(over.status.text, "Game over — Resigned", "a finished game still says so");
+});
+
+test("takeover: an accepted status carries the seat it gave", () => {
+  let state = joinerReduce(initialJoinerState(), { type: "status", status: "accepted", slot: "A" });
+  assert.deepEqual([state.phase, state.slot], ["accepted", "A"]);
+  state = joinerReduce(initialJoinerState(), { type: "status", status: "declined" });
+  assert.deepEqual([state.phase, state.slot], ["declined", null]);
 });

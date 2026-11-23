@@ -88,6 +88,15 @@ Pass-along and join requests (P2 U3, BR1.1-BR1.5, BR2.1-BR2.5, BR3.1):
 - ``POST .../join-request/answer`` ``{token, accept}``: seat A accepts (the
   request token becomes seat B's token) or declines; 409 "No pending request"
   otherwise, after committing any lapse.
+- 2026-11-23, taking over a seat: ``POST /api/rooms/{code}/takeover-request``
+  ``{requestToken?}`` lets a watcher of an online room with two people ask to
+  play (same rate limit, busy / declined_recently refusals and 202 body, with
+  ``colour: null``; no push alert). Either seat answers through
+  ``.../join-request/answer`` ``{token, accept, choice}`` with ``choice``
+  ``opponent`` | ``switch`` | ``watch`` (``rooms.answer_request``); the answer
+  is the answerer's snapshot (the watcher's after ``watch``), and the devices
+  of the seat that was taken get ``seat-moved``. ``.../join-request/status``
+  adds ``slot`` once accepted.
 - ``POST .../join-request/status`` ``{requestToken}``: ``{status, expiresAt?}``
   for the joiner's poll; it writes nothing but a lapse.
 - In pass-along, moves, draw claims and move checks let seat A play both
@@ -291,9 +300,20 @@ class ModeRequest(SeatRequest):
 
 
 class AnswerRequest(SeatRequest):
-    """P2 U3 answer body: seat A's token and whether to accept the pending join request."""
+    """P2 U3 answer body: seat A's token and whether to accept the pending join request.
+
+    2026-11-23: in an online room either seat answers a watcher's takeover request,
+    and an accept names ``choice``: ``opponent``, ``switch`` or ``watch``.
+    """
 
     accept: bool
+    choice: str | None = Field(default=None, max_length=16)
+
+
+class TakeoverRequest(BaseModel):
+    """2026-11-23 takeover body: the watcher's earlier request token, if any (returns that request)."""
+
+    requestToken: str | None = Field(default=None, max_length=TOKEN_MAX)
 
 
 class RequestStatusRequest(BaseModel):
@@ -1545,21 +1565,26 @@ async def _create_computer_room(request: Request, body: CreateRoomRequest) -> JS
 
 
 def _ask_to_join(svc: Services, conn: sqlite3.Connection, code: str, token: str | None, address: str,
-                 now: float) -> rooms.JoinRequestOutcome:
-    """BR2.1/BR3.1 inside the join transaction: rate limit first, then the request outcome (never raises after a write)."""
+                 now: float, takeover: bool = False) -> rooms.JoinRequestOutcome:
+    """BR2.1/BR3.1 inside the join transaction: rate limit first, then the request outcome (never raises after a write).
+
+    ``takeover``: a watcher asks to play in an online room (no push alert: both players are in the game).
+    """
     if not svc.join_limiter.allow(address, now):
         raise DomainError(429, TOO_MANY, error="too_many")
     book = AddressBook(conn, svc.gameplay.decline_memory) if svc.db.backend == "postgresql" else svc.request_addresses
     declined = book.declined_recently(code, address, now)
-    outcome = rooms.create_join_request(conn, code, token, now, declined, ttl=svc.gameplay.join_request_ttl)
+    create = rooms.create_takeover_request if takeover else rooms.create_join_request
+    outcome = create(conn, code, token, now, declined, ttl=svc.gameplay.join_request_ttl)
     if outcome.kind == "created":
         book.note_request(outcome.request.request_id, address)
-        outbox.enqueue(conn, notifications.join_request_event(code, outcome.request.request_id), now)
+        if not takeover:
+            outbox.enqueue(conn, notifications.join_request_event(code, outcome.request.request_id), now)
     return outcome
 
 
 async def _join_request_answer(svc: Services, background: BackgroundTasks, code: str,
-                               outcome: rooms.JoinRequestOutcome) -> JSONResponse:
+                               outcome: rooms.JoinRequestOutcome, takeover: bool = False) -> JSONResponse:
     """After the join transaction: broadcast, alert seat A, and answer 202 or the refusal (BR2.1, BR2.5)."""
     if outcome.kind == "created" or outcome.lapsed:
         await svc.hub.broadcast(code)
@@ -1569,10 +1594,13 @@ async def _join_request_answer(svc: Services, background: BackgroundTasks, code:
         raise DomainError(409, rooms.DECLINED_RECENTLY, error="declined_recently")
     if outcome.kind == "created":
         logger.info("Join request %s created in room %s", outcome.request.request_id, code)
-        svc.schedule_alert(background, notifications.join_request_event(code, outcome.request.request_id))
+        if not takeover:
+            svc.schedule_alert(background, notifications.join_request_event(code, outcome.request.request_id))
     request = outcome.request
-    with svc.db.read() as conn:  # the colour the joiner would take over: seat B's in the current game
-        colour = games.current_game(conn, code).colour_of("B")
+    colour = None  # a takeover's colour is chosen by the player who answers
+    if not takeover:
+        with svc.db.read() as conn:  # the colour the joiner would take over: seat B's in the current game
+            colour = games.current_game(conn, code).colour_of("B")
     return JSONResponse({"requestPending": True, "requestToken": outcome.token, "expiresAt": request.expires_at,
                          "expiresIn": max(0.0, request.expires_at - svc.clock()), "colour": colour}, status_code=202)
 
@@ -1599,21 +1627,46 @@ def _add_join_request_routes(app: FastAPI) -> None:
             logger.info("Room %s switched to %s", code, change.mode)
         return svc.slot_snapshot(code, "A")
 
+    @app.post("/api/rooms/{code}/takeover-request")
+    async def takeover_request(request: Request, code: str, background: BackgroundTasks,
+                               body: Annotated[TakeoverRequest | None, Body()] = None):
+        """2026-11-23: a watcher of an online room asks to play; 202 with a request token, like a pass-along join."""
+        code = rooms.normalize_code(code)
+        svc = services(request)
+        address = ratelimit.client_address(request, svc.trusted_proxies)
+        token = body.requestToken if body else None
+
+        def action(conn: sqlite3.Connection, now: float) -> rooms.JoinRequestOutcome:
+            return _ask_to_join(svc, conn, code, token, address, now, takeover=True)
+
+        outcome = await svc.mutate(code, action)
+        return await _join_request_answer(svc, background, code, outcome, takeover=True)
+
     @app.post("/api/rooms/{code}/join-request/answer")
     async def answer_join_request(request: Request, code: str, body: AnswerRequest):
-        """BR2.2, W3: seat A accepts or declines the pending request; 409 "No pending request" otherwise."""
+        """BR2.2, W3: seat A accepts or declines the pending request; 409 "No pending request" otherwise.
+
+        2026-11-23: in an online room either seat answers a watcher's request
+        (``choice`` on accept); devices that lost their seat are told they watch.
+        """
         code = rooms.normalize_code(code)
         svc = services(request)
 
-        def action(conn: sqlite3.Connection, now: float) -> rooms.Answer:
+        def action(conn: sqlite3.Connection, now: float) -> tuple[rooms.Answer, str]:
             seat = rooms.authorize_seat(conn, code, body.token)
             book = AddressBook(conn, svc.gameplay.decline_memory) if svc.db.backend == "postgresql" else svc.request_addresses
-            answer = rooms.answer_request(conn, code, seat, body.accept, now, book)
+            answer = rooms.answer_request(conn, code, seat, body.accept, now, book, choice=body.choice)
+            if answer.displaced is not None:
+                notifications.delete_seat_subscriptions(conn, code, answer.displaced[0])
             if answer.kind != "none":
-                _after_action(conn, code, seat.slot, now)
-            return answer
+                rooms.touch_room(conn, code, now)
+                if answer.displaced is None or answer.displaced[0] != seat.slot:
+                    rooms.touch_seat(conn, code, seat.slot, now)
+            return answer, seat.slot
 
-        answer = await svc.mutate(code, action, viewer_token=body.token)
+        answer, slot = await svc.mutate(code, action, viewer_token=body.token)
+        if answer.displaced is not None:  # here at once; the broadcast demotes sockets on other instances
+            await svc.hub.notify_seat_moved(code, *answer.displaced)
         if answer.kind != "none" or answer.lapsed:
             await svc.hub.broadcast(code)
         if answer.kind == "none":
@@ -1621,7 +1674,8 @@ def _add_join_request_routes(app: FastAPI) -> None:
             svc._attach_snapshot(code, body.token, error)
             raise error
         logger.info("Join request %s in room %s %s", answer.request.request_id, code, answer.kind)
-        return svc.slot_snapshot(code, "A")
+        still_seated = answer.displaced is None or answer.displaced[0] != slot
+        return svc.slot_snapshot(code, slot if still_seated else None)
 
     @app.post("/api/rooms/{code}/join-request/status")
     async def join_request_status(request: Request, code: str, body: RequestStatusRequest):

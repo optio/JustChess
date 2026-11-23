@@ -13,12 +13,15 @@
  *   countdownText(secondsLeft) -> "m:ss"           never negative
  *   bannerText(colour, secondsLeft)                "Someone wants to join as Black. They will take over
  *                                                   Black from this position. Expires in 9:41."
+ *   takeoverBannerText(secondsLeft), takeoverChoices(myColour), TAKEOVER_TEXT
+ *                                                   2026-11-23: a watcher asks to play in an online room
  *   requestDeadline(joinRequest, receivedAt)       ms deadline from the snapshot's expiresIn, read against
  *                                                   this device's clock when the snapshot arrived (no skew)
  *   BANNER_REFRESH_MS                              the banner text is refreshed once a minute (screen readers)
  *
  *   joinerReduce(state, event) -> state            the joiner's poll state machine
- *     state: { phase: "waiting" | "accepted" | "declined" | "lapsed" | "unknown", hidden }
+ *     state: { phase: "waiting" | "accepted" | "declined" | "lapsed" | "unknown", hidden, slot? }
+ *     (slot: the seat an accepted request now holds, from the status answer)
  *     events: { type: "status", status }  { type: "hidden" }  { type: "visible" }
  *   shouldPoll(state)                              waiting and the page is visible
  *   refusalKind(answer)                            a failed join's refusal: "busy" | "declined_recently"
@@ -90,6 +93,34 @@ export function bannerText(colour, secondsLeft) {
   return `Someone wants to join as ${name}. They will take over ${name} from this position. Expires in ${countdownText(secondsLeft)}.`;
 }
 
+/** 2026-11-23: a seated player's banner for a watcher who asks to play. */
+export function takeoverBannerText(secondsLeft) {
+  return `Someone watching wants to play. Choose who they replace. Expires in ${countdownText(secondsLeft)}.`;
+}
+
+/** 2026-11-23: the three ways to accept a takeover, as button labels for the answering player's colour. */
+export function takeoverChoices(myColour) {
+  const mine = capital(myColour);
+  const theirs = capital(myColour === "white" ? "black" : "white");
+  return [
+    { choice: "opponent", label: `Give them ${theirs} (replaces your opponent)` },
+    { choice: "switch", label: `Give them ${mine}, I'll play ${theirs}` },
+    { choice: "watch", label: `Give them ${mine}, I'll watch` },
+  ];
+}
+
+/** 2026-11-23: the watcher's line under "Ask to play" for each request phase and refusal. */
+export const TAKEOVER_TEXT = Object.freeze({
+  waiting: "Asked to play. Waiting for a player to answer…",
+  accepted: "A player said yes. Opening your seat…",
+  declined: "The players declined. You can ask again later.",
+  declined_recently: "The players declined. You can ask again later.",
+  lapsed: "Nobody answered. You can ask again.",
+  unknown: "This request is no longer valid. You can ask again.",
+  busy: "Someone else is already asking to play. Try again in a few minutes.",
+  too_many: "Too many requests. Try again shortly.",
+});
+
 export function requestDeadline(joinRequest, receivedAt) {
   if (!joinRequest || !Number.isFinite(joinRequest.expiresIn)) return null;
   return receivedAt + Math.max(0, joinRequest.expiresIn) * 1000;
@@ -105,7 +136,10 @@ export function joinerReduce(state, event) {
   switch (event.type) {
     case "status":
       if (event.status === "pending") return state;
-      if (FINAL_PHASES.has(event.status)) return { ...state, phase: event.status };
+      if (FINAL_PHASES.has(event.status)) {
+        const slot = event.slot === "A" || event.slot === "B" ? event.slot : null; // the seat an accept gave
+        return { ...state, phase: event.status, slot };
+      }
       return state; // an unexpected value: keep waiting
     case "hidden":
       return state.hidden ? state : { ...state, hidden: true };
@@ -153,7 +187,7 @@ export function createJoinerPoller({ check, onChange = () => {}, setTimer = setT
     inFlight = true;
     try {
       const answer = await check();
-      if (running && answer && answer.ok && answer.data) dispatch({ type: "status", status: answer.data.status });
+      if (running && answer && answer.ok && answer.data) dispatch({ type: "status", status: answer.data.status, slot: answer.data.slot });
     } catch (error) {
       console.error("JustChess: the join request status could not be read", error && error.name);
     } finally {

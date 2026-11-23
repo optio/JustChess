@@ -134,13 +134,13 @@ export async function enterRoom({ api, seats, code, created = null, continueToke
 
 /**
  * P2 U3 W4: the joiner's request reached a final answer. Accepted: the request
- * token becomes this device's seat B token. Any answer drops the session copy.
+ * token becomes this device's seat token (seat B, or the seat a takeover gave). Any answer drops the session copy.
  * Returns the seat to open the game with, or null.
  */
-export function settleRequest({ seats, requests, code, requestToken, status }) {
+export function settleRequest({ seats, requests, code, requestToken, status, slot = null }) {
   if (requests) requests.remove(code);
   if (status !== "accepted") return null;
-  const seat = { token: requestToken, slot: "B" };
+  const seat = { token: requestToken, slot: slot === "A" ? "A" : "B" }; // a takeover may give seat A
   storeSeat(seats, code, seat);
   return seat;
 }

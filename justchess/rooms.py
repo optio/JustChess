@@ -65,6 +65,21 @@ or lobby room) at any time while the game is playing, taking over the
 computer's pieces in the current position. A computer game switched after its
 first move stops counting toward the score. The version is bumped, so an
 engine reply still in flight is discarded.
+
+Taking over a seat (2026-11-23 follow-up): in an online room with two people a
+watcher may ask to play (``create_takeover_request``; the same join_requests
+row, expiry, busy and recent-decline rules as a pass-along request). Either
+seated player answers (``answer_request`` with a ``choice``):
+
+- ``opponent``: the watcher takes the answerer's opponent's seat;
+- ``switch``: the watcher takes the opponent's seat and the colours of a game
+  under way swap, so the watcher plays the answerer's colour and the answerer
+  the opponent's colour from the same position;
+- ``watch``: the watcher takes the answerer's own seat; the answerer watches.
+
+The taken seat gets the request's token hash; its continue token, player link
+and push subscriptions go, and the caller tells the displaced devices
+(``Answer.displaced``) that they now watch. The seat keeps its room score.
 """
 
 from __future__ import annotations
@@ -115,6 +130,11 @@ COMPUTER_ROOM = "This room plays the computer"
 NO_PENDING = "No pending request"
 BUSY = "Someone else is already asking to join. Try again in a few minutes."
 DECLINED_RECENTLY = "The creator declined. You can ask again later."
+# 2026-11-23: a watcher takes over a seat of an online room.
+TAKEOVER_CHOICES = ("opponent", "switch", "watch")
+NOT_TAKEOVER_ROOM = "You can only ask to play while two people play this game"
+ALREADY_PLAYING = "You already play in this game"
+UNKNOWN_CHOICE = "Choose who the watcher replaces"
 
 # P2 U4: computer rooms.
 COMPUTER_LEVELS = ("beginner", "casual", "club", "strong", "maximum")
@@ -761,18 +781,63 @@ def create_join_request(conn: sqlite3.Connection, code: str, token: str | None, 
     return JoinRequestOutcome("created", request, new_token, lapsed)
 
 
+def create_takeover_request(conn: sqlite3.Connection, code: str, token: str | None, now: float,
+                            declined_recently: bool = False, ttl: float = REQUEST_TTL) -> JoinRequestOutcome:
+    """A watcher asks to play in an online room with two people (see the module docstring).
+
+    409 when the room is not such a room or ``token`` already holds a seat; then
+    the same outcomes as ``create_join_request``.
+    """
+    room = get_room(conn, code)
+    seats = get_seats(conn, code)
+    if room.mode != MODE_ONLINE or set(seats) != set(SLOTS) or any(s.is_computer for s in seats.values()):
+        raise DomainError(409, NOT_TAKEOVER_ROOM)
+    if find_seat(conn, code, token) is not None:
+        raise DomainError(409, ALREADY_PLAYING)
+    return create_join_request(conn, code, token, now, declined_recently, ttl)
+
+
 @dataclass(frozen=True)
 class Answer:
-    """What ``answer_request`` did: ``accepted``, ``declined`` or ``none`` (nothing to answer)."""
+    """What ``answer_request`` did: ``accepted``, ``declined`` or ``none`` (nothing to answer).
+
+    ``displaced`` is ``(slot, old_token_hash)`` when a takeover took a person's seat.
+    """
 
     kind: str
     request: JoinRequestRow | None = None
     seat: Seat | None = None
     lapsed: bool = False
+    displaced: tuple[str, str] | None = None
+
+
+def _hand_over_seat(conn: sqlite3.Connection, code: str, slot: str, token_hash: str, now: float) -> tuple[Seat, str]:
+    """Give ``slot`` to ``token_hash``; return the seat and the token hash it had before."""
+    old = get_seats(conn, code)[slot]
+    conn.execute("UPDATE seats SET token_hash = ?, continue_token_hash = NULL, continue_expires_at = NULL, "
+                 "player_id = NULL, last_seen_at = ? WHERE room_code = ? AND slot = ?", (token_hash, now, code, slot))
+    return get_seats(conn, code)[slot], old.token_hash or ""
+
+
+def _answer_takeover(conn: sqlite3.Connection, code: str, seat: Seat, request: JoinRequestRow, choice: str | None,
+                     now: float) -> Answer:
+    """Accept a watcher's request in an online room with ``choice`` (see the module docstring)."""
+    if choice not in TAKEOVER_CHOICES:
+        raise DomainError(400, UNKNOWN_CHOICE)
+    slot = seat.slot if choice == "watch" else other_slot(seat.slot)
+    taken, old_hash = _hand_over_seat(conn, code, slot, request.requester_token_hash, now)
+    game = games.current_game(conn, code)
+    if choice == "switch" and game.status != games.FINISHED:
+        conn.execute("UPDATE games SET white_slot = ? WHERE game_id = ?",
+                     ("B" if game.white_slot == "A" else "A", game.game_id))
+    games.bump_version(conn, game)
+    clear_rematch(conn, code)
+    _set_request_status(conn, request.request_id, ACCEPTED, now)
+    return Answer("accepted", request, taken, displaced=(slot, old_hash))
 
 
 def answer_request(conn: sqlite3.Connection, code: str, seat: Seat, accept: bool, now: float,
-                   addresses: RequestAddressBook | None = None) -> Answer:
+                   addresses: RequestAddressBook | None = None, choice: str | None = None) -> Answer:
     """BR2.2: seat A accepts or declines the pending request.
 
     Seat A only (403, raised before anything is written). ``none`` when there is
@@ -781,13 +846,16 @@ def answer_request(conn: sqlite3.Connection, code: str, seat: Seat, accept: bool
     creates seat B from the request's token hash, turns the room online, counts
     the current game when it is not finished and marks the request accepted.
     """
-    if seat.slot != "A":
-        raise DomainError(403, CREATOR_ONLY)
     room = get_room(conn, code)
+    takeover = room.mode == MODE_ONLINE
+    if seat.slot != "A" and not takeover:
+        raise DomainError(403, CREATOR_ONLY)
     current = pending_request(conn, code, now)
     request = current.request
-    if request is None or room.mode != MODE_PASS_ALONG or "B" in get_seats(conn, code):
+    if request is None or not (takeover or (room.mode == MODE_PASS_ALONG and "B" not in get_seats(conn, code))):
         return Answer("none", lapsed=current.lapsed)
+    if accept and takeover:
+        return _answer_takeover(conn, code, seat, request, choice, now)
     if not accept:
         _set_request_status(conn, request.request_id, DECLINED, now)
         if addresses is not None:
@@ -809,7 +877,12 @@ def request_status(conn: sqlite3.Connection, code: str, token: str | None, now: 
     read = find_request(conn, code, token, now)
     if read.request is None:
         return {"status": "unknown"}, False
-    return {"status": read.request.status, "expiresAt": read.request.expires_at}, read.lapsed
+    status = {"status": read.request.status, "expiresAt": read.request.expires_at}
+    if read.request.status == ACCEPTED:  # the seat the request's token now holds, if it still does
+        held = find_seat(conn, code, token)
+        if held is not None:
+            status["slot"] = held.slot
+    return status, read.lapsed
 
 
 def lapse_expired(conn: sqlite3.Connection, now: float) -> int:

@@ -112,7 +112,7 @@ import { createNotifications } from "./notifications.js";
 import { actionAnswer, applyRefusal, enterRoom, settleRequest, submitMove } from "./room-flow.js";
 import { nextRetry, readChoice, shouldResume, writeChoice } from "./computer.js";
 import { clientGameplay, loadFromDocument } from "./gameplay.js";
-import { JOINER_TEXT, createJoinerPoller, waitingText } from "./pass-along.js";
+import { JOINER_TEXT, createJoinerPoller, refusalKind, waitingText } from "./pass-along.js";
 import { initialState, reduce } from "./screen-state.js";
 import { createRequestStore, createSeatStore, parseContinueFragment, safeStorage } from "./seat-store.js";
 import { createLessonsApi } from "./training/lessons-api.js";
@@ -215,6 +215,8 @@ export function startApp({
   let endPhase = null; // null | "sequence" | "shown"
   let wasYourMove = false;
   let joiner = null; // P2 U3: { text, waiting, poller } while this device asks to join
+  let takeover = null; // 2026-11-23: { phase, poller? } while this watching device asks to play
+  let handingOver = false; // this device is giving its own seat to a watcher ("I'll watch")
   const yourGamesMemory = {}; // P2 U2: the lobby panel's request cap and last rows, kept across lobby rebuilds
   // P2 U4: this page's computer-room state (reset when the room is left).
   let computerUi = freshComputerUi();
@@ -331,7 +333,8 @@ export function startApp({
           return seatAction((code, token) => api.setMode(code, token, "computer", level));
         },
         onSwitchSide: (colour) => seatAction((code, token) => api.switchSide(code, token, colour)),
-        onAnswerRequest: (accept) => seatAction((code, token) => api.answerRequest(code, token, accept)),
+        onAnswerRequest: answerRequest,
+        onAskTakeover: askTakeover,
         onTakeback: () => versionedAction((code, token, version) => api.takeback(code, token, version)),
         onResign: () => versionedAction((code, token, version) => api.resign(code, token, version)),
         onHint: requestHint,
@@ -369,6 +372,7 @@ export function startApp({
       hintPending: computerUi.hintPending,
       hint: computerUi.hint,
       noAnswer: computerUi.noAnswer,
+      takeover: takeover ? { phase: takeover.phase } : null,
     });
   }
 
@@ -486,9 +490,9 @@ export function startApp({
     const poller = createJoinerPoller({
       intervalMs: clientGameplay().joinPollMs, // gameplay.yaml, 3 s built in
       check: () => api.requestStatus(code, requestToken),
-      onChange: ({ phase }) => {
+      onChange: ({ phase, slot }) => {
         if (generation !== roomGeneration) return;
-        const seat = settleRequest({ seats, requests, code, requestToken, status: phase });
+        const seat = settleRequest({ seats, requests, code, requestToken, status: phase, slot });
         poller.stop();
         if (seat) {
           stopJoiner();
@@ -505,7 +509,78 @@ export function startApp({
 
   doc.addEventListener("visibilitychange", () => {
     if (joiner && joiner.poller) joiner.poller.setHidden(Boolean(doc.hidden));
+    if (takeover && takeover.poller) takeover.poller.setHidden(Boolean(doc.hidden));
   });
+
+  // --- 2026-11-23: a watcher asks to play; a seated player answers ------------------
+
+  function stopTakeover() {
+    if (takeover && takeover.poller) takeover.poller.stop();
+    takeover = null;
+  }
+
+  function setTakeover(phase) {
+    if (takeover) takeover.phase = phase;
+    else takeover = { phase, poller: null };
+    if (screen && screen.kind === "game" && state.snapshot) drawGame(screen.ui);
+  }
+
+  /** "Ask to play": ask once, then poll like a joiner; accepted opens the room again in the seat it gave. */
+  async function askTakeover() {
+    const code = state.code;
+    if (!code || roomToken || (takeover && takeover.poller)) return;
+    const generation = roomGeneration;
+    const answer = await api.askTakeover(code, requests.get(code));
+    if (generation !== roomGeneration) return;
+    if (!(answer.ok && answer.data && answer.data.requestPending)) {
+      const refusal = refusalKind(answer);
+      if (refusal) setTakeover(refusal);
+      else if (screen && screen.kind === "game") screen.ui.flash(answer.message || NETWORK_MESSAGE);
+      return;
+    }
+    const requestToken = answer.data.requestToken;
+    try {
+      requests.set(code, requestToken);
+    } catch (error) {
+      console.error("JustChess: the takeover answer was not valid", error && error.name);
+      return;
+    }
+    setTakeover("waiting");
+    const poller = createJoinerPoller({
+      intervalMs: clientGameplay().joinPollMs,
+      check: () => api.requestStatus(code, requestToken),
+      onChange: ({ phase, slot }) => {
+        if (generation !== roomGeneration) return;
+        poller.stop();
+        const seat = settleRequest({ seats, requests, code, requestToken, status: phase, slot });
+        takeover.poller = null;
+        setTakeover(phase);
+        if (seat) player.attach(code, seat.token).finally(() => openRoom(code));
+      },
+    });
+    takeover.poller = poller;
+    poller.setHidden(Boolean(doc.hidden));
+    poller.start();
+  }
+
+  /** The request banner: Accept / Decline, or for a takeover one of "opponent", "switch", "watch". */
+  async function answerRequest(accept, choice = null) {
+    const giving = accept && choice === "watch";
+    if (giving) handingOver = true;
+    await seatAction((code, token) => api.answerRequest(code, token, accept, choice)).finally(() => {
+      if (giving && roomToken && state.snapshot && !state.snapshot.slot) handOver();
+      handingOver = false;
+    });
+  }
+
+  /** This device gave its own seat away: forget it and watch (the socket may already have said so). */
+  function handOver() {
+    if (state.code) seats.remove(state.code);
+    roomToken = null;
+    notify.setSeat(null);
+    if (live) live.setToken(null);
+    dispatch({ type: "seatMoved", notice: "handedOver" });
+  }
 
   function closeRoom() {
     roomGeneration += 1;
@@ -513,6 +588,7 @@ export function startApp({
     computerUi = freshComputerUi();
     shareButton.hidden = false;
     stopJoiner();
+    stopTakeover();
     blunderDialog.close();
     if (live) live.close();
     live = null;
@@ -530,10 +606,11 @@ export function startApp({
       WebSocketImpl,
       onState: (snapshot) => dispatch({ type: "snapshot", snapshot }),
       onSeatMoved: () => {
+        if (roomToken === null) return; // already watching (this device handed its seat over)
         seats.remove(code);
         roomToken = null;
         notify.setSeat(null);
-        dispatch({ type: "seatMoved" });
+        dispatch(handingOver ? { type: "seatMoved", notice: "handedOver" } : { type: "seatMoved" });
       },
       onConnection: (value) => dispatch({ type: "connection", value }),
       onNotFound: () => {

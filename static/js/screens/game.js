@@ -41,7 +41,13 @@
  * join-request banner from view.joinRequest above the status: role="alert",
  * "Someone wants to join as <colour> … Expires in m:ss", refreshed once a
  * minute and hidden at zero, with Accept and Decline. Extra deps:
- * onEnterPassAlong(), onLeavePassAlong(), onAnswerRequest(accept).
+ * onEnterPassAlong(), onLeavePassAlong(), onAnswerRequest(accept, choice?).
+ *
+ * 2026-11-23: in an online room the banner is for a watcher who asks to play and,
+ * instead of Accept, offers "Give them <opponent colour> (replaces your opponent)",
+ * "Give them <my colour>, I'll play <other>" and "Give them <my colour>, I'll
+ * watch" (choice "opponent" | "switch" | "watch"). A watcher sees "Ask to play"
+ * (deps.onAskTakeover) from view.takeover and the line about their request.
  *   game.renderJoiner(text)      the joiner's waiting or answer text, with
  *                                "Back to your games" (deps.onBackToGames) unless waiting
  *
@@ -61,7 +67,7 @@ import { parseUci } from "../board/geometry.js";
 import { createHintArrow } from "../board/hint-arrow.js";
 import { captureLabel, capturedPieces } from "../captures.js";
 import { LEVELS, LEVEL_NAMES, NO_ANSWER_TEXT, RESIGN_QUESTION } from "../computer.js";
-import { BANNER_REFRESH_MS, PRACTICE_NOTE, bannerText, requestDeadline } from "../pass-along.js";
+import { BANNER_REFRESH_MS, PRACTICE_NOTE, bannerText, requestDeadline, takeoverBannerText, takeoverChoices } from "../pass-along.js";
 import { renderSettingsPanel } from "../settings-panel.js";
 import { STATUS_TEXT } from "../view-model.js";
 import { createOverlay } from "./overlay.js";
@@ -280,12 +286,16 @@ function buildRequestBanner(call) {
   const root = make("div", { className: "join-request", role: "alert", "data-testid": "join-request-banner" });
   const text = make("p", { className: "join-request-text", "data-testid": "join-request-text" });
   const accept = make("button", { className: "btn btn-primary", type: "button", "data-testid": "join-request-accept" }, "Accept");
+  // 2026-11-23: a watcher's takeover request offers three ways to accept instead of one.
+  const choices = takeoverChoices("white").map(({ choice }) =>
+    make("button", { className: "btn btn-primary", type: "button", "data-testid": `join-request-${choice}` }));
   const decline = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "join-request-decline" }, "Decline");
   const buttons = make("div", { className: "join-request-actions" });
-  buttons.append(accept, decline);
+  buttons.append(accept, ...choices, decline);
   root.append(text, buttons);
   root.hidden = true;
-  let current = null; // { expiresAt, colour, deadline }
+  const all = [accept, ...choices, decline];
+  let current = null; // { kind, expiresAt, colour, deadline }
   let ranOut = null; // expiresAt of a request whose countdown reached zero here: never shown again
   let refreshTimer = null;
   let endTimer = null;
@@ -303,7 +313,7 @@ function buildRequestBanner(call) {
       runOut();
       return;
     }
-    text.textContent = bannerText(current.colour, left);
+    text.textContent = current.kind === "takeover" ? takeoverBannerText(left) : bannerText(current.colour, left);
   }
 
   function hide() {
@@ -317,18 +327,30 @@ function buildRequestBanner(call) {
     hide();
   }
 
-  async function answer(button, acceptIt) {
-    if (isBusy(accept) || isBusy(decline)) return;
-    accept.disabled = decline.disabled = true;
+  async function answer(button, acceptIt, choice = null) {
+    if (all.some(isBusy)) return;
+    for (const item of all) item.disabled = true;
     try {
-      await runBusy(button, () => call("onAnswerRequest", acceptIt));
+      await runBusy(button, () => call("onAnswerRequest", acceptIt, choice));
     } finally {
-      accept.disabled = decline.disabled = false;
+      for (const item of all) item.disabled = false;
     }
   }
 
   accept.addEventListener("click", () => answer(accept, true));
+  choices.forEach((button, index) => {
+    button.addEventListener("click", () => answer(button, true, takeoverChoices("white")[index].choice));
+  });
   decline.addEventListener("click", () => answer(decline, false));
+
+  function showButtons(request) {
+    const takeover = request.kind === "takeover";
+    accept.hidden = takeover;
+    takeoverChoices(request.colour).forEach(({ label }, index) => {
+      choices[index].hidden = !takeover;
+      choices[index].textContent = label;
+    });
+  }
 
   return {
     root,
@@ -337,15 +359,39 @@ function buildRequestBanner(call) {
       if (!current || current.expiresAt !== request.expiresAt) {
         clearTimers();
         const deadline = requestDeadline(request, Date.now());
-        current = { expiresAt: request.expiresAt, colour: request.colour, deadline };
+        current = { kind: request.kind, expiresAt: request.expiresAt, colour: request.colour, deadline };
         refreshTimer = setInterval(paint, BANNER_REFRESH_MS);
         endTimer = setTimeout(runOut, Math.max(0, deadline - Date.now()));
       }
       current.colour = request.colour;
+      current.kind = request.kind;
+      showButtons(request);
       root.hidden = false;
       paint();
     },
     destroy: clearTimers,
+  };
+}
+
+/**
+ * 2026-11-23: a watcher's "Ask to play" in an online room with two people, and the
+ * line under it (waiting for an answer, declined, …). render(view.takeover).
+ */
+function buildTakeoverRow(call) {
+  const root = make("div", { className: "takeover", "data-testid": "takeover" });
+  const ask = make("button", { className: "btn btn-primary", type: "button", "data-testid": "takeover-ask" }, "Ask to play");
+  const line = make("p", { className: "t-small t-muted takeover-line", "data-testid": "takeover-line", "aria-live": "polite" });
+  root.append(ask, line);
+  root.hidden = true;
+  busyClick(ask, () => call("onAskTakeover"));
+  return {
+    root,
+    render(takeover) {
+      root.hidden = !takeover;
+      ask.hidden = !takeover || !takeover.ask;
+      line.textContent = (takeover && takeover.text) || "";
+      line.hidden = !line.textContent;
+    },
   };
 }
 
@@ -564,10 +610,11 @@ export function createGameScreen(container, deps = {}) {
   const passAlong = buildPassAlongRow(call, levelDialog); // P2 U3
   const requestBanner = buildRequestBanner(call); // P2 U3: above the status (Screen 6)
   const computerRow = buildComputerRow(call); // P2 U4
+  const takeoverRow = buildTakeoverRow(call); // 2026-11-23: a watcher asks to play
   const backToGames = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "joiner-back" }, "Back to your games");
   backToGames.hidden = true;
   backToGames.addEventListener("click", () => call("onBackToGames"));
-  side.append(requestBanner.root, status, captured.root, flashLine, notifyBanner, claims, computerRow.root, passAlong.row, backToGames,
+  side.append(requestBanner.root, status, captured.root, flashLine, notifyBanner, claims, computerRow.root, passAlong.row, takeoverRow.root, backToGames,
     notices, actions,
     sheetPanel, sheet, score, drawer);
   const banner = make("button", { className: "btn btn-primary lessons-banner", type: "button", "data-testid": "lessons-banner" }, BANNER_TEXT);
@@ -799,6 +846,7 @@ export function createGameScreen(container, deps = {}) {
     renderClaims(view);
     passAlong.render(view.passAlong || { playHere: false, playComputer: false, switchTo: null, waitForFriend: false, practiceNote: false });
     requestBanner.render(view.joinRequest || null);
+    takeoverRow.render(view.takeover || null);
     computerRow.render(view.computer || null);
     hintArrow.show(view.computer ? view.computer.hint : null, view.board.orientation);
     backToGames.hidden = true;
@@ -822,6 +870,7 @@ export function createGameScreen(container, deps = {}) {
     renderClaims({ claims: { draw: null, win: false, winLabel: "" } });
     passAlong.render({ playHere: false, playComputer: false, switchTo: null, waitForFriend: false, practiceNote: false });
     requestBanner.render(null);
+    takeoverRow.render(null);
     computerRow.render(null);
     hintArrow.clear();
     backToGames.hidden = true;

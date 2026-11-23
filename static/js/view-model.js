@@ -11,6 +11,7 @@
  *   connection: "open" | "reconnecting",
  *   watching:   boolean   this device holds no seat (room full, seat moved, seat lost)
  *   notices:    [{ key, colour? }]  from the screen state (screen-state.js)
+ *   takeover:   null | { phase }   the watcher's own takeover request (2026-11-23)
  * }
  *
  * View: {
@@ -24,7 +25,8 @@
  *   notices:    [{ key, text, action }]
  *   yourMove:   boolean
  *   passAlong:  { playHere, waitForFriend, practiceNote }   P2 U3 (pass-along.js controlsFor)
- *   joinRequest: null | { colour, expiresAt, expiresIn }   P2 U3, seat A only
+ *   joinRequest: null | { kind: "join" | "takeover", colour, expiresAt, expiresIn }   P2 U3 seat A; takeover: either seat
+ *   takeover:   null | { ask, text }   2026-11-23: a watcher of an online room may ask to play (ctx.takeover: { phase })
  * }
  *
  * Also exported for tests and for app.js: endTitle, resultText, colourName,
@@ -49,14 +51,34 @@
  */
 
 import { controlsFor as computerControls, opponentLabel, scoreLine, statusText as computerStatusText } from "./computer.js";
-import { PASS_ALONG_SUB, PRACTICE_OVER, controlsFor } from "./pass-along.js";
+import { PASS_ALONG_SUB, PRACTICE_OVER, TAKEOVER_TEXT, controlsFor } from "./pass-along.js";
 
-/** P2 U3: seat A's join-request banner facts: the joiner's colour and the expiry, or null. */
+/**
+ * P2 U3: seat A's join-request banner facts: the joiner's colour and the expiry, or null.
+ * 2026-11-23: in an online room a request is a watcher asking to play, for either seat:
+ * kind "takeover" and colour = the answering player's own colour.
+ */
 function joinRequestOf(snapshot, seat) {
   const request = snapshot.joinRequest;
-  if (!seat || snapshot.slot !== "A" || !request || !Number.isFinite(request.expiresIn)) return null;
+  if (!seat || !request || !Number.isFinite(request.expiresIn)) return null;
+  if (snapshot.mode === "online") {
+    const colour = snapshot.colour === "black" ? "black" : "white";
+    return { kind: "takeover", colour, expiresAt: request.expiresAt, expiresIn: request.expiresIn };
+  }
+  if (snapshot.slot !== "A") return null;
   const colour = snapshot.seats && snapshot.seats.B && snapshot.seats.B.colour === "white" ? "white" : "black";
-  return { colour, expiresAt: request.expiresAt, expiresIn: request.expiresIn };
+  return { kind: "join", colour, expiresAt: request.expiresAt, expiresIn: request.expiresIn };
+}
+
+/**
+ * 2026-11-23: the watcher's "Ask to play" row in an online room with two people, or null.
+ * ctx.takeover is null or { phase } (pass-along.js joiner phases plus the refusals).
+ */
+function takeoverOf(snapshot, seat, ctx) {
+  if (seat || snapshot.mode !== "online") return null;
+  const phase = ctx.takeover && typeof ctx.takeover.phase === "string" ? ctx.takeover.phase : null;
+  const asking = phase === "waiting" || phase === "accepted";
+  return { ask: !asking, text: phase ? TAKEOVER_TEXT[phase] || TAKEOVER_TEXT.unknown : null };
 }
 
 export const END_TITLES = Object.freeze({
@@ -87,6 +109,7 @@ export const STATUS_TEXT = Object.freeze({
   reconnecting: "Reconnecting…",
   waiting: "Waiting for your opponent. Send them the link.",
   waitingWatcher: "Waiting for the second player.",
+  watching: "You're watching",
   yourMove: "Your move",
   check: "Check — your move",
   joining: "Joining the game…",
@@ -94,7 +117,8 @@ export const STATUS_TEXT = Object.freeze({
 
 export const NOTICES = Object.freeze({
   storageBlocked: "This browser won't remember your seat. Keep this tab open, or use Continue on another device.",
-  seatMoved: "This game was opened on another device.",
+  seatMoved: "This game was opened on another device, or your seat was given to someone else. You're watching now.",
+  handedOver: "You gave your seat away. You're watching now.",
   seatsTaken: "This game already has two players.",
   seatLost: "This device is no longer seated in this game.",
   continueExpired: "This continue link has expired or was already used.",
@@ -233,6 +257,10 @@ function statusOf(snapshot, ctx, seat, yourMove) {
   const mover = otherColour(snapshot.turn);
   const san = lastSan(snapshot.moveList);
   const played = san ? `${colourName(mover)} played ${san}` : null;
+  if (!seat && snapshot.mode === "online") { // 2026-11-23: say plainly that this device only watches
+    const turn = `${colourName(snapshot.turn)} to move${snapshot.check ? " (in check)" : ""}`;
+    return { text: STATUS_TEXT.watching, sub: played ? `${played}. ${turn}.` : `${turn}.`, tone: "surface", dot: null };
+  }
   if (yourMove) {
     return snapshot.check
       ? { text: STATUS_TEXT.check, sub: played, tone: "baize", dot: "red" }
@@ -431,6 +459,7 @@ export function viewModel(snapshot, ctx = {}) {
     seat,
     passAlong: controlsFor(snapshot, { watching: !seat }),
     joinRequest: joinRequestOf(snapshot, seat),
+    takeover: takeoverOf(snapshot, seat, context),
     computer: computerRoom ? computerViewOf(snapshot, seat, context) : null,
   };
 }

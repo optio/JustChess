@@ -22,7 +22,7 @@
  * malformed code or token is refused locally (status 400) and never sent; the
  * seat store's validSeats() and your-games.js seatsToSend() keep it clean.
  *
- * P2 U3 adds setMode(code, token, mode), answerRequest(code, token, accept) and
+ * P2 U3 adds setMode(code, token, mode), answerRequest(code, token, accept, choice?) and
  * requestStatus(code, requestToken). A failure whose body names an ``error``
  * (busy, declined_recently, too_many) carries it as failure.error. A join to a
  * pass-along room answers 202 { requestPending, requestToken, expiresAt, expiresIn }.
@@ -193,7 +193,14 @@ export function createApi(fetchImpl = globalThis.fetch, { base = "", player = nu
     /** Seat A takes `colour` ("white" | "black") while switching sides is allowed; resolves with the snapshot. */
     switchSide: (code, token, colour) => seatAction(code, token, "side", { colour }),
     /** P2 U3: seat A accepts (true) or declines (false) the pending join request; resolves with the snapshot. */
-    answerRequest: (code, token, accept) => seatAction(code, token, "join-request/answer", { accept: Boolean(accept) }),
+    answerRequest: (code, token, accept, choice = null) => seatAction(code, token, "join-request/answer",
+      accept && choice ? { accept: true, choice } : { accept: Boolean(accept) }),
+    /** 2026-11-23: a watcher of an online room asks to play; 202 { requestPending, requestToken, expiresAt, expiresIn }. */
+    askTakeover(code, requestToken = null) {
+      const path = room(code);
+      if (!path) return invalidCode();
+      return request("POST", `${path}/takeover-request`, { body: isToken(requestToken) ? { requestToken } : {} });
+    },
     /** P2 U3: the joiner's poll; the request token travels in the body only. Resolves { status, expiresAt? }. */
     requestStatus(code, requestToken) {
       const path = room(code);
