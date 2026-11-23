@@ -214,6 +214,27 @@ function arrowChecks(boards) {
   return results;
 }
 
+/**
+ * 2026-11-23: the ring on the opponent's last move (an --hl-ring band over an
+ * --hl-ring-edge line) must reach 3:1 against every square, on all three boards
+ * and in both page themes, by its band or its line.
+ */
+function ringChecks(boards) {
+  const results = [];
+  for (const [board, byTheme] of Object.entries(boards)) {
+    for (const theme of ["light", "dark"]) {
+      const t = byTheme[theme];
+      for (const square of ["--sq-light", "--sq-dark"]) {
+        const band = pair("band", t("--hl-ring"), t(square), NON_TEXT_MIN);
+        const line = pair("line", t("--hl-ring-edge"), t(square), NON_TEXT_MIN);
+        const best = band.ratio >= line.ratio ? band : line;
+        results.push({ ...best, name: `${board} (${theme} theme): last-move ring ${best.name} on ${square.slice(5)} square` });
+      }
+    }
+  }
+  return results;
+}
+
 function themeChecks(themes) {
   const results = [];
   for (const [theme, t] of Object.entries(themes)) {
@@ -232,18 +253,19 @@ function themeChecks(themes) {
   return results;
 }
 
-/** Every required pair, grouped: { pieces, labels, lastMove, arrow, theme } arrays of results. */
+/** Every required pair, grouped: { pieces, labels, lastMove, arrow, ring, theme } arrays of results. */
 export function contrastReport(palette) {
   return {
     pieces: pieceChecks(palette.boards),
     labels: labelChecks(palette.boards, palette.themes),
     lastMove: lastMoveChecks(palette.boards),
     arrow: arrowChecks(palette.boards),
+    ring: ringChecks(palette.boards),
     theme: themeChecks(palette.themes),
   };
 }
 
 export function contrastFailures(report) {
-  return [...report.pieces, ...report.labels, ...(report.lastMove || []), ...(report.arrow || []), ...report.theme]
+  return [...report.pieces, ...report.labels, ...(report.lastMove || []), ...(report.arrow || []), ...(report.ring || []), ...report.theme]
     .filter((result) => !result.pass);
 }

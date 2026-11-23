@@ -15,7 +15,7 @@
  * }
  *
  * View: {
- *   board:      { fen, orientation, legalMoves, lastMove (UCI or null), check, interactive }
+ *   board:      { fen, orientation, legalMoves, lastMove (UCI or null), lastMoveBy ("self" | "opponent" | null), check, interactive }
  *   status:     { text, sub, tone: "baize" | "surface", dot: "solid" | "hollow" | "red" | "hourglass" | null }   BR3.4
  *   claims:     { draw: null | "threefold" | "fifty_moves" | "unknown", drawLabel, win }  BR3.7
  *   scoresheet: { rows: [{ number, white, black }], latest: { row, side } | null, result }  BR3.5
@@ -235,6 +235,18 @@ export function waitingFor(snapshot, turnSlot) {
   return name ? `Waiting for ${name} (${colour}) to move` : `Waiting for ${colour} to move`;
 }
 
+/**
+ * 2026-11-23: who made the last move, for the board's highlight: "self" for the
+ * viewer's own move (and every pass-along move), "opponent" for the other side's
+ * (every move for a watcher), null without a last move.
+ */
+function lastMoveByOf(snapshot, seat, passAlong) {
+  if (typeof snapshot.lastMove !== "string" || !snapshot.lastMove) return null;
+  if (passAlong) return "self";
+  if (!seat) return "opponent";
+  return otherColour(snapshot.turn) === snapshot.colour ? "self" : "opponent";
+}
+
 /** BR3.4: one status, chosen in this order; the text always carries the state. */
 function statusOf(snapshot, ctx, seat, yourMove) {
   if (snapshot.status === "finished") {
@@ -445,6 +457,7 @@ export function viewModel(snapshot, ctx = {}) {
       orientation: seat && snapshot.colour === "black" ? "black" : "white",
       legalMoves: interactive && Array.isArray(snapshot.legalMoves) ? [...snapshot.legalMoves] : [],
       lastMove: typeof snapshot.lastMove === "string" ? snapshot.lastMove : null,
+      lastMoveBy: lastMoveByOf(snapshot, seat, passAlong),
       check: Boolean(snapshot.check),
       interactive,
     },

@@ -77,6 +77,10 @@
   --hl-last-tint: #8A6A22;
   --hl-last: color-mix(in srgb, var(--hl-last-tint) 38%, transparent);
   --hl-target: rgba(20, 14, 8, 0.32);
+  /* The opponent's last move (2026-11-23): a bright band over a dark line, the
+     same on every board and page theme; one of the two reaches 3:1 on every square. */
+  --hl-ring: #FFD23F;
+  --hl-ring-edge: #1E1611;
   --hl-check: rgba(190, 40, 30, 0.75);
   --hl-check-soft: rgba(190, 40, 30, 0.35);
 

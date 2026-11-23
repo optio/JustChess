@@ -232,3 +232,13 @@ test("last seen is relative and vague, shown while the opponent to move is away"
     B: { presence: "away", colour: "black", lastSeenSeconds: 20 * 60 } } }));
   assert.equal(awayNoName.status.sub, "Black was last seen more than 15 minutes ago");
 });
+
+test("2026-11-23: the board knows who made the last move (the opponent's gets the ring)", () => {
+  const afterE4 = { lastMove: "e2e4", turn: "black", moveList: [{ number: 1, white: "e4", black: null }] };
+  assert.equal(viewModel(snap(afterE4)).board.lastMoveBy, "self", "White played it and the viewer is White");
+  assert.equal(viewModel(snap({ ...afterE4, slot: "B", colour: "black" })).board.lastMoveBy, "opponent");
+  assert.equal(viewModel(snap({ ...afterE4, slot: null, colour: null }), { watching: true }).board.lastMoveBy, "opponent",
+    "every move is someone else's for a watcher");
+  assert.equal(viewModel(snap({ ...afterE4, mode: "pass_along" })).board.lastMoveBy, "self", "pass-along: all moves are yours");
+  assert.equal(viewModel(snap()).board.lastMoveBy, null, "no move yet");
+});

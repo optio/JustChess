@@ -18,6 +18,12 @@
  *                            square or an opponent's piece that is not one of
  *                            its targets (see interaction.js for when it never fires)
  *   hintSquare               a square drawn with a dashed accent ring, or null
+ * Added 2026-11-23 (optional):
+ *   lastMoveBy               "opponent" | "self" | null: who made lastMove. The
+ *                            opponent's last move gets a ring on both squares
+ *                            (is-last-opponent) and, when a new one arrives, a
+ *                            short pulse on its destination (none under reduced
+ *                            motion); "self" and null keep the plain tint.
  * Added in P2 U1 (optional):
  *   onCaptureShown({ piece, square })  a capture's shrink-and-fade copy has ended
  *                            (or, with no animation, right after the update). Captures
@@ -76,6 +82,7 @@ const DEFAULTS = Object.freeze({
   onRejectedTap: null,
   hintSquare: null,
   onCaptureShown: null,
+  lastMoveBy: null,
 });
 
 const MOTION_FALLBACK = { slide: 200, capture: 260, pulse: 300, ease: "cubic-bezier(.2,.7,.2,1)" };
@@ -88,7 +95,10 @@ function validateOptions(partial) {
   for (const key of Object.keys(partial)) {
     if (!Object.hasOwn(DEFAULTS, key)) throw new TypeError(`unknown board option ${JSON.stringify(key)}`);
   }
-  const { orientation, labels, legalMoves, onMove, onRejectedTap, hintSquare, onCaptureShown } = partial;
+  const { orientation, labels, legalMoves, onMove, onRejectedTap, hintSquare, onCaptureShown, lastMoveBy } = partial;
+  if (lastMoveBy !== undefined && lastMoveBy !== null && lastMoveBy !== "opponent" && lastMoveBy !== "self") {
+    throw new TypeError(`lastMoveBy must be "opponent", "self" or null, got ${JSON.stringify(lastMoveBy)}`);
+  }
   if (onCaptureShown !== undefined && onCaptureShown !== null && typeof onCaptureShown !== "function") {
     throw new TypeError("onCaptureShown must be a function");
   }
@@ -251,7 +261,10 @@ export function createBoard(element, options = {}) {
       const selected = ix.selected === square;
       const target = targets.has(square);
       showPiece(button, piece);
-      button.classList.toggle("is-last", Boolean(last) && (square === last.from || square === last.to));
+      const isLast = Boolean(last) && (square === last.from || square === last.to);
+      button.classList.toggle("is-last", isLast);
+      button.classList.toggle("is-last-opponent", isLast && opts.lastMoveBy === "opponent");
+      button.classList.toggle("is-last-to", isLast && square === last.to);
       button.classList.toggle("is-selected", selected);
       button.classList.toggle("is-target", target);
       button.classList.toggle("has-piece", Boolean(piece));
@@ -366,6 +379,20 @@ export function createBoard(element, options = {}) {
     dom.squares.get(square).prepend(wash);
     const animation = wash.animate([{ opacity: 0 }, { opacity: 1 }, { opacity: 0 }], { duration: motion.pulse, iterations: 2 });
     track(animation, () => wash.remove());
+  }
+
+  /** 2026-11-23: the opponent's move just arrived: pulse a ring on its destination, after the slide. */
+  function pulseLastMove() {
+    const last = normaliseLastMove(opts.lastMove);
+    if (!last || !canAnimate()) return;
+    const motion = readMotion(dom.frame);
+    if (motion.pulse <= 0) return;
+    const ring = el("span", "sq-ring", { "aria-hidden": "true" });
+    dom.squares.get(last.to).append(ring);
+    const animation = ring.animate(
+      [{ opacity: 0, transform: "scale(1.25)" }, { opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(1)" }],
+      { duration: motion.pulse * 1.5, delay: motion.slide, iterations: 2, easing: "ease-out" });
+    track(animation, () => ring.remove());
   }
 
   // ---- effects ---------------------------------------------------------
@@ -521,7 +548,7 @@ export function createBoard(element, options = {}) {
   function set(partial) {
     if (destroyed) throw new Error("JustChess board: set() after destroy()");
     validateOptions(partial);
-    const before = { orientation: opts.orientation, interactive: opts.interactive };
+    const before = { orientation: opts.orientation, interactive: opts.interactive, lastMove: normaliseLastMove(opts.lastMove) };
     Object.assign(opts, partial);
     if (partial.legalMoves) opts.legalMoves = [...partial.legalMoves];
     if (opts.orientation !== before.orientation) layout();
@@ -542,6 +569,9 @@ export function createBoard(element, options = {}) {
       dispatched = true;
     }
     if (!dispatched) render();
+    const last = normaliseLastMove(opts.lastMove);
+    const newLast = Boolean(last) && (!before.lastMove || before.lastMove.from !== last.from || before.lastMove.to !== last.to);
+    if (Object.hasOwn(partial, "fen") && newLast && opts.lastMoveBy === "opponent") pulseLastMove();
     if (opts.check && !inCheckBefore) pulseCheck();
     inCheckBefore = Boolean(opts.check);
   }

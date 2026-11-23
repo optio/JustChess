@@ -101,6 +101,26 @@
   background: var(--hl-last);
 }
 
+/* The opponent's last move (2026-11-23): a bright --hl-ring band with a dark
+   --hl-ring-edge line on both squares, thicker on the destination
+   (contrast.test.mjs: one of the two reaches 3:1 on every square). */
+.sq.is-last-opponent::before {
+  box-shadow: inset 0 0 0 3px var(--hl-ring), inset 0 0 0 5px var(--hl-ring-edge);
+}
+.sq.is-last-opponent.is-last-to::before {
+  box-shadow: inset 0 0 0 5px var(--hl-ring), inset 0 0 0 7px var(--hl-ring-edge);
+}
+
+/* The arrival pulse on the destination (board.js pulseLastMove; never under reduced motion) */
+.sq-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  box-shadow: inset 0 0 0 7px var(--hl-ring), inset 0 0 0 10px var(--hl-ring-edge);
+  opacity: 0;
+  pointer-events: none;
+}
+
 .sq.is-check::before {
   content: "";
   position: absolute;

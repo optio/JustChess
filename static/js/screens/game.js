@@ -750,6 +750,7 @@ export function createGameScreen(container, deps = {}) {
     const next = view.board;
     const partial = {};
     if (next.orientation !== applied.orientation) partial.orientation = next.orientation;
+    if (next.lastMoveBy !== applied.lastMoveBy) partial.lastMoveBy = next.lastMoveBy; // before fen: the pulse reads it
     if (next.fen !== applied.fen) {
       partial.fen = next.fen;
       partial.lastMove = next.lastMove;

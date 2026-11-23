@@ -84,6 +84,11 @@ test("the training arrow reaches 3:1 against all six squares in both themes, by 
   assertAll(report.arrow, 3, "arrow");
 });
 
+test("the ring on the opponent's last move reaches 3:1 against all six squares in both themes, by its band or its line", () => {
+  assert.equal(report.ring.length, 12, "3 boards x 2 squares x 2 page themes");
+  assertAll(report.ring, 3, "last-move ring");
+});
+
 test("the color-mix highlight token resolves to its colour at the stated alpha", () => {
   const t = (name) => ({ "--x": "#808080", "--hl": "color-mix(in srgb, var(--x) 38%, transparent)", "--plain": "#123456" })[name];
   assert.deepEqual(resolveColor(t, "--hl"), { r: 128, g: 128, b: 128, a: 0.38 });
