@@ -91,22 +91,29 @@ def test_every_shipped_p2_lesson_loads_annotated_with_its_kind_and_length() -> N
     assert {item["id"] for item in catalog.summaries("trap")} == NEW_LESSONS["trap"]
 
 
-def test_battery_lesson_starts_from_its_position_and_ends_in_mate() -> None:
-    """2026-11-15 follow-up: a beginner lesson on batteries (pieces lined up on one diagonal, file or rank)."""
+def test_battery_lesson_opens_its_battery_and_wins_the_defender() -> None:
+    """A beginner lesson on batteries (pieces lined up on one diagonal, file or rank).
+
+    2026-11-23 rewrite: the old start was lost for White and relied on a blunder.
+    Now e5 opens the queen-and-bishop battery on h7 and attacks its only defender.
+    """
     catalog = load_catalog(ROOT / "lessons")
     lesson = catalog.lessons["battery-mate"]
-    assert (lesson["kind"], lesson["side"]) == ("tactic", "white")  # moved to the Tactics tab on 2026-11-23
-    assert [step["san"] for step in lesson["steps"]] == ["Qd3", "Nf6", "Rfe1", "Ng4", "Qxh7#"]
+    assert (lesson["kind"], lesson["side"], lesson["name"]) == ("tactic", "white", "Batteries: queen and bishop")
+    assert [step["san"] for step in lesson["steps"]] == ["e5", "Re8", "exf6", "g6", "Bg5"]
     board = chess.Board(lesson["start"])
-    for step in lesson["steps"]:
+    before = _material(board, chess.WHITE)
+    assert chess.H7 not in board.attacks(chess.D3), "the e4 pawn blocks the battery at the start"
+    for index, step in enumerate(lesson["steps"]):
         assert step["fenBefore"] == board.fen() and step["note"].strip()
         board.push_uci(step["uci"])
-    assert board.is_checkmate()
+        if index == 0:
+            assert chess.H7 in board.attacks(chess.D3), "e5 opens the queen's line to h7"
+            assert chess.F6 in board.attacks(chess.E5), "and the pawn attacks the f6 knight"
+    assert _material(board, chess.WHITE) - before >= 3, "White wins the f6 knight"
     assert any("battery" in step["note"].lower() for step in lesson["steps"])
     assert any("file" in objective or "rank" in objective for objective in lesson["objectives"])
-    # Alternatives are shown as "Also good"; the wrong tries are explained in the notes instead.
-    assert all(not step["alternatives"] for step in lesson["steps"])
-    assert "Bxh7" in lesson["steps"][0]["note"] and "Qh5" in lesson["steps"][0]["note"]
+    assert all(not step["alternatives"] for step in lesson["steps"]), "alternatives read as 'Also good'"
 
 
 TACTIC_LESSONS = {  # 2026-11-23: guided lessons on the Tactics tab, lines checked with Stockfish 19

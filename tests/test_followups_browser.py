@@ -71,23 +71,23 @@ def test_header_nickname_and_share_height(live_server, browser):
         assert page.problems() == []
 
 
-def test_battery_lesson_is_listed_and_plays_to_mate(live_server, browser):
+def test_battery_lesson_is_listed_and_plays_to_the_end(live_server, browser):
     page = Page(browser, "battery lesson")
     page.go(live_server + "/learn")
     page.wait("!!document.querySelector('[data-testid=hub-tab-tactics]')", what="the hub")
     page.click("hub-tab-tactics")  # moved from Traps to Tactics on 2026-11-23
     page.wait("!!document.querySelector('[data-testid=hub-action-battery-mate]')", what="the battery lesson in the list")
     page.click("hub-action-battery-mate")
-    page.wait("document.querySelector('[data-testid=trainer-name]')?.textContent === 'Batteries: queen and bishop mate'", what="the lesson")
+    page.wait("document.querySelector('[data-testid=trainer-name]')?.textContent === 'Batteries: queen and bishop'", what="the lesson")
     assert page.js("document.querySelector('[data-testid=board-square-c2] img.piece').dataset.shown") == "B"
     page.click("trainer-practise")
     page.wait(YOUR_MOVE, what="the learner's first move")
-    for uci, reply in (("d1d3", "Nf6"), ("f1e1", "Ng4")):
+    for uci, reply in (("e4e5", "Re8"), ("e5f6", "g6")):
         page.move(uci)
         page.wait(f"{TRAINER_MESSAGE}.includes('{reply}')", what=f"the trainer's reply {reply}")
         page.wait(YOUR_MOVE, what=f"the learner's turn after {reply}")
-    page.move("d3h7")
-    page.wait(f"{TRAINER_MESSAGE}.startsWith('Line complete')", what="the mate completes the line")
+    page.move("c1g5")
+    page.wait(f"{TRAINER_MESSAGE}.startsWith('Line complete')", what="the line completes")
     assert page.problems() == []
 
 

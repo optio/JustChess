@@ -1,41 +1,42 @@
 # Batteries: line two pieces up on one diagonal, file or rank so the front piece
-# attacks with the back piece's support. A beginner lesson from a middlegame
-# position: queen and bishop on the b1-h7 diagonal, a rook on the open e-file.
-# Line (verified with python-chess): 1.Qd3 Nf6 2.Rfe1 Ng4 3.Qxh7#.
+# attacks with the back piece's support. A beginner lesson from a sound
+# middlegame position (2026-11-23 rewrite; the old position was lost for White):
+# queen d3 and bishop c2 sit behind White's own e4 pawn on the b1-h7 diagonal.
+# Line (checked with python-chess and Stockfish 19, each White move the
+# engine's first choice): 1.e5 Re8 2.exf6 g6 3.Bg5.
+# The id stays battery-mate so existing links and progress keep working.
 # Schema: see "Opening lessons" in README.md. Every move needs a note.
-name: "Batteries: queen and bishop mate"
+name: "Batteries: queen and bishop"
 kind: tactic
 aliases:
   - Battery
   - Queen and bishop battery
 side: white
-start: "r1br3k/pp1n1ppp/1qp5/8/8/2P5/PPB2PPP/R2Q1RK1 w - - 0 14"
+start: "r1bq1rk1/pp1p1ppp/2p2n2/8/4P3/3Q4/PPB2PPP/R1B2RK1 w - - 0 12"
 moves:
-  - san: Qd3
+  - san: e5
     note: >-
-      Form a battery: the queen steps in front of the bishop on the c2-h7
-      diagonal, so Qxh7 would be mate. Bxh7 first is too soon (the king just
-      takes it), and Qh5 attacks h7 with no support.
-  - san: Nf6
+      The queen on d3 and the bishop on c2 form a battery aimed at h7, but
+      your own e4 pawn blocks it. Push it: the line opens, Qxh7 becomes mate,
+      and the pawn attacks the f6 knight, h7's only defender. Two threats.
+  - san: Re8
     note: >-
-      Good defence. The knight on f6 guards h7. Moving g6 or f5 to block the
-      diagonal also works; h6 would not, because Qh7 is still mate.
-  - san: Rfe1
+      Black's best. The rook leaves f8 so the king can escape there: Qxh7+
+      is now only check. But the knight on f6 is still attacked.
+  - san: exf6
     note: >-
-      Bring a rook to the open e-file; rooks form batteries on files and ranks
-      too. Not Qxh7+ yet: the f6 knight guards h7 and takes the queen. A
-      battery wins only when it attacks a square more often than it is
-      defended.
-  - san: Ng4
+      Take the knight. White is a piece up, and Qxh7+ is still threatened.
+      Qxf6 now would allow Qxh7+ Kf8 Qh8+, winning even more.
+  - san: g6
     note: >-
-      A mistake. The knight goes after f2 and h2, but it stops guarding h7.
-      Always ask what a defending piece was protecting before you move it.
-  - san: "Qxh7#"
+      Black blocks the diagonal with a pawn. That is how to stop a battery:
+      put something in its way, or guard the target square.
+  - san: Bg5
     note: >-
-      Checkmate. The bishop behind the queen protects her, so the king cannot
-      take, and the queen covers g8. The battery hit h7 twice; only the king
-      defended it.
+      Develop and protect the f6 pawn. It cramps Black's king: a white queen
+      on g7 would be checkmate. White is a piece up with a strong attack.
 objectives:
-  - Line up two pieces on one diagonal, file or rank so the front piece attacks with the back piece's support.
-  - Count attackers and defenders of the target square before you strike.
+  - "Line up two pieces on one diagonal, file or rank so the front piece attacks with the back piece's support."
+  - Moving your own pawn out of the way can open a battery with a threat.
+  - Look for one move that makes two threats, like opening a line and attacking a defender.
   - As the defender, block the line or guard the square, and don't move a guard away.
