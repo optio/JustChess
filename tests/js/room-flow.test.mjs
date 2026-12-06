@@ -54,6 +54,16 @@ test("a stored seat that the server replaces gives the stale-seat notice and sto
   assert.deepEqual(blocked.notices, [{ key: "storageBlocked" }], "no storage: the seat is kept for this tab and said so");
 });
 
+test("issue #2: the friend who left takes their side back and is welcomed instead of the stale-seat notice", async () => {
+  const seats = seatsWith(OLD);
+  const { api } = fakeApi({ join: { ok: true, status: 200, data: { ...NEW, colour: "white", welcomeBack: true } } });
+  const result = await enterRoom({ api, seats, code: CODE });
+  assert.deepEqual(result, { kind: "joined", seat: NEW, notices: [{ key: "welcomeBack" }] });
+  assert.deepEqual(seats.get(CODE), NEW, "the new seat replaces the old one");
+  const { noticeText } = await import("../../static/js/view-model.js");
+  assert.equal(noticeText({ key: "welcomeBack" }), "The computer played for you while you were away. You're back in the game.");
+});
+
 test("409 room full removes the stored seat and hands back the watcher snapshot", async () => {
   const seats = seatsWith(OLD);
   const { api } = fakeApi({ join: { ok: false, status: 409, message: "This game already has two players.", snapshot: SNAPSHOT } });

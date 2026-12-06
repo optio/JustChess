@@ -162,3 +162,13 @@ test("relative times and the thumbnail orientation", () => {
   assert.equal(black[0].piece, "R", "h1 is top left from Black's side");
   assert.ok(thumbnailSquares("not a fen").every((cell) => cell.piece === null));
 });
+
+test("issue #2: the friend who left sees that the computer plays for them, with Take your seat", () => {
+  const row = rowModel(summary({ computerPlaysForYou: true, yourTurn: false, opponentNickname: "Bob" }), NOW);
+  assert.equal(row.label, "The computer is playing for you · ABC123");
+  assert.deepEqual(row.pill, { text: "Take your seat", tone: "your-move" });
+  assert.equal(row.meta, "You play White · last move 4 min ago");
+  const ended = rowModel(summary({ computerPlaysForYou: true, status: "finished", result: "lost", endReason: "checkmate", endedAt: S(HOUR) }), NOW);
+  assert.equal(ended.pill.text, "You lost", "a finished game shows its result");
+  assert.equal(rowModel(summary({ computerPlaysForYou: false, opponentNickname: "Bob" }), NOW).label, "Bob · ABC123");
+});

@@ -191,6 +191,14 @@ export function createApi(fetchImpl = globalThis.fetch, { base = "", player = nu
     continueLink: (code, token) => seatAction(code, token, "continue-link"),
     /** P2 U3: seat A switches the room to "pass_along" or back to "waiting"; resolves with seat A's snapshot. */
     setMode: (code, token, mode, level = null) => seatAction(code, token, "mode", level ? { mode, level } : { mode }),
+    /**
+     * Issue #2: the computer at `level` takes over from the opponent who left; resolves with the
+     * caller's snapshot, now always seat A (403 without a seat, 409 when it does not apply, 503 engine down).
+     */
+    replaceOpponent(code, token, level) {
+      if (!COMPUTER_LEVELS.includes(level)) return Promise.resolve({ ok: false, status: 400, message: "Choose a level" });
+      return seatAction(code, token, "replace-opponent", { level });
+    },
     /** Seat A takes `colour` ("white" | "black") while switching sides is allowed; resolves with the snapshot. */
     switchSide: (code, token, colour) => seatAction(code, token, "side", { colour }),
     /** P2 U3: seat A accepts (true) or declines (false) the pending join request; resolves with the snapshot. */

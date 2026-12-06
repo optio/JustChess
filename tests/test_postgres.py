@@ -313,6 +313,51 @@ def test_postgres_stand_in_matches_sqlite(pg_database, tmp_path):
     assert _stand_in_scenario(pg) == _stand_in_scenario(sqlite) == ((True, "B", "online", False), ("waiting", False, False))
 
 
+def _replace_scenario(db):
+    """Issue #2 on either backend: a rolled-back switch changes nothing, then seat B replaces seat A for real."""
+    now = 1800000100.0
+    with db.transaction() as conn:
+        room, _seat_a, token_a = rooms.create_room(conn, now, lambda: "RPL001")
+        games.create_first_game(conn, room.code, now)
+        joined = rooms.join_room(conn, room.code, None, now)
+        games.mark_playing(conn, games.current_game(conn, room.code), now)
+        game = games.current_game(conn, room.code)
+        games.apply_move(conn, game, "A", "e2e4", game.version, now)
+        conn.execute("UPDATE rooms SET wins_a = 3 WHERE code = ?", (room.code,))
+        conn.execute("INSERT INTO push_subscriptions (room_code, slot, endpoint, p256dh, auth, created_at) "
+                     "VALUES (?, 'B', 'https://push.example/b', 'k', 'a', 0)", (room.code,))
+    with pytest.raises(RuntimeError):  # NFR1: a failure after the swap rolls every change back
+        with db.transaction() as conn:
+            rooms.replace_left_opponent(conn, room.code, joined.seat, "club", True, now + 1)
+            raise RuntimeError("refused after the swap")
+    with db.read() as conn:
+        untouched = (rooms.get_room(conn, room.code).mode, rooms.find_seat(conn, room.code, joined.token).slot)
+    with db.transaction() as conn:
+        done = rooms.replace_left_opponent(conn, room.code, joined.seat, "club", True, now + 1)
+    with db.read() as conn:
+        seats, game = rooms.get_seats(conn, room.code), games.current_game(conn, room.code)
+        current = rooms.get_room(conn, room.code)
+        swapped = (done.swapped, rooms.find_seat(conn, room.code, joined.token).slot, seats["B"].is_computer,
+                   (current.wins_a, current.wins_b), game.white_slot, game.counted, current.mode,
+                   rooms.replaced_match(conn, room.code, token_a),
+                   conn.execute("SELECT slot FROM push_subscriptions WHERE room_code = ?", (room.code,)).fetchone()[0])
+    with db.transaction() as conn:
+        rooms.join_room(conn, room.code, token_a, now + 2)
+        replaced = rooms.is_replaced_game(conn, room.code, game.game_id)
+    assert housekeeping.run_cleanup(db, now + 10000000, hooks=(notifications.delete_room_data,), retention=1) == 1
+    with db.read() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM room_replacements").fetchone()[0] == 0
+    return untouched, swapped, replaced
+
+
+def test_postgres_replace_left_opponent_matches_sqlite(pg_database, tmp_path):
+    """Issue #2 (NFR1): the seat swap is one transaction on PostgreSQL 17 as on SQLite."""
+    pg, _ = pg_database
+    sqlite = database.prepare_database(tmp_path / "replace.sqlite3")
+    expected = (("online", "B"), (True, "A", True, (0, 3), "B", False, "computer", True, "A"), True)
+    assert _replace_scenario(pg) == _replace_scenario(sqlite) == expected
+
+
 def test_postgres_connections_are_reused_only_when_healthy_idle_and_recent(pg_database, monkeypatch):
     """Reusing connections keeps Vercel requests from paying a TLS handshake and login per database step."""
     db, _ = pg_database

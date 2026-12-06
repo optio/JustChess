@@ -11,7 +11,9 @@
  *       { kind: "notFound", message? }          404 (or 400 for a malformed code)
  *       { kind: "failed", message }             network or server error
  *       { kind: "full", snapshot }              409: the stored seat is removed; watch
- *       { kind: "joined", seat, notices }       notices: staleSeat, storageBlocked
+ *       { kind: "joined", seat, notices }       notices: staleSeat, storageBlocked, or (issue #2)
+ *                                               welcomeBack when the join answer says the friend
+ *                                               who left took their side back from the computer
  *     A refused continue token (403 or any status but 404 and 0) calls
  *     notify({ key: "continueExpired" }) at once and the join goes on.
  *
@@ -100,6 +102,8 @@ async function join({ api, seats, code, isCurrent, requests }) {
   }
   if (joined.ok) {
     const seat = { token: joined.data.token, slot: joined.data.slot };
+    // Issue #2 (FR6.2): the friend who left took their side back from the computer.
+    if (joined.data.welcomeBack === true) return { kind: "seat", seat, notices: [{ key: "welcomeBack" }] };
     const stale = Boolean(stored) && (stored.token !== seat.token || stored.slot !== seat.slot);
     return { kind: "seat", seat, notices: stale ? [{ key: "staleSeat", colour: joined.data.colour }] : [] };
   }

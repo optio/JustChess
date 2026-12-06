@@ -2,7 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { STOP_COMPUTER_LABEL, controlsFor } from "../../static/js/pass-along.js";
 import {
+  COMPUTER_INSTEAD_LABEL,
+  REPLACED_ANNOUNCEMENT,
   CLAIM_DRAW_LABELS,
   END_TITLES,
   NOTICES,
@@ -215,6 +218,11 @@ test("players line names both sides when known; a room left back to waiting says
   assert.equal(announcement(waiting, passAlong, "white"), null, "pass-along is no opponent joining");
   const joined = { ...waiting, status: "playing", mode: "online", version: 1, seats: { ...waiting.seats, B: { presence: "connected", colour: "black" } } };
   assert.equal(announcement(waiting, joined, "white"), "Your opponent joined.");
+
+  // FR4.3 (issue #2): a person taking the computer's seat is announced as a take-over, not a join
+  const standIn = { ...joined, mode: "computer", standIn: true, seats: { ...joined.seats, B: { presence: "computer", colour: "black" } } };
+  const tookOver = { ...joined, version: 2 };
+  assert.equal(announcement(standIn, tookOver, "white"), "Your friend took over from the computer.");
 });
 
 test("last seen is relative and vague, shown while the opponent to move is away", () => {
@@ -241,4 +249,34 @@ test("2026-11-23: the board knows who made the last move (the opponent's gets th
     "every move is someone else's for a watcher");
   assert.equal(viewModel(snap({ ...afterE4, mode: "pass_along" })).board.lastMoveBy, "self", "pass-along: all moves are yours");
   assert.equal(viewModel(snap()).board.lastMoveBy, null, "no move yet");
+});
+
+// --- issue #2: the computer takes over from a player who left (FR1.1, FR1.5, FR5.2, FR5.3) ---
+
+const LEFT = { seats: { A: { presence: "connected", colour: "white" }, B: { presence: "abandoned", colour: "black" } } };
+const REPLACED = {
+  mode: "computer", standIn: true, replaced: true, computerLevel: "club",
+  computer: { state: "idle", level: "club", queuePosition: null, message: null },
+  seats: { A: { presence: "connected", colour: "white" }, B: { presence: "computer", colour: "black" } },
+};
+
+test("Play the computer instead shows exactly when Claim win (opponent left) does, and not after the switch", () => {
+  const claims = viewModel(snap(LEFT)).claims;
+  assert.deepEqual([claims.win, claims.computerInstead, claims.computerInsteadLabel], [true, true, COMPUTER_INSTEAD_LABEL]);
+  for (const other of [snap(), snap({ ...LEFT, slot: null, colour: null }), snap({ ...LEFT, status: "finished", result: "1-0" }),
+    snap({ seats: { A: { presence: "connected", colour: "white" }, B: { presence: "away", colour: "black" } } })]) {
+    const seen = viewModel(other).claims;
+    assert.equal(seen.computerInstead, seen.win, "the same condition as the claim-win button");
+    assert.equal(seen.computerInstead, false);
+  }
+  const after = viewModel(snap(REPLACED)).claims;
+  assert.deepEqual([after.win, after.computerInstead], [false, false], "the opponent is the computer now");
+});
+
+test("after the switch the stand-in's button reads Stop the computer, and the switch is announced", () => {
+  assert.equal(controlsFor(snap(REPLACED)).stopLabel, STOP_COMPUTER_LABEL);
+  assert.equal(controlsFor(snap(REPLACED)).waitForFriend, true);
+  assert.equal(controlsFor(snap({ ...REPLACED, replaced: false })).stopLabel, undefined, "a plain stand-in keeps its label");
+  assert.equal(viewModel(snap(REPLACED)).passAlong.stopLabel, STOP_COMPUTER_LABEL);
+  assert.equal(announcement(snap({ ...LEFT, mode: "online" }), snap(REPLACED), "white"), REPLACED_ANNOUNCEMENT);
 });

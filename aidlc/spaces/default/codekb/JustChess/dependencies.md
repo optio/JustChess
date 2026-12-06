@@ -34,3 +34,10 @@ No backend dependency change is indicated for this presentation-only task.
 
 api.py → players (ownership), games (replay, seeding), rooms (computer and friend rooms), engine (replies), endgames (stateless play pattern), db (runtime schema). Client: hub.js → hub-tabs.js registry; endgame.js → board.js and endgame-state.js. No new third-party dependency is indicated.
 
+## Seats, claims and stand-in dependencies (2026-12-06 focused scan)
+
+- api.py -> rooms (seats, modes, presence, requests), games (lifecycle, claims, snapshot), players (nicknames, seat links), saved (origins, `computer_slots`, seeding), computer/engine (replies, hints, best line), live (hub broadcast, `notify_seat_moved`), coordination/outbox/work (cross-instance presence, alerts, leases), notifications (alerts, subscription cleanup by slot), db (transactions, room locks, notify).
+- rooms -> games (bump_version, current_game, start_pass_along, mark_counted); rooms.find_seat -> players.seat_id (lazy import); saved -> games, players, rooms; games imports nothing from rooms.
+- Data keyed by slot that a seat move must keep consistent: `rooms.wins_a/wins_b`, `rooms.rematch_requested_by`, `games.white_slot`, `seats.player_id`, `push_subscriptions.slot`, `alert_records.slot`, `notification_outbox.slot`, `live_presence.slot`, the hub's `Connection.slot`, and the browser seat store's `{token, slot}`.
+- Client: app.js -> api.js (`setMode`, `claimWin`, `switchSide`, `computerMove`, `takeOverSide`), view-model.js (-> computer.js, pass-along.js), screens/game.js (-> computer.js `LEVELS`, pass-along.js, overlay.js), live.js (`onSeatMoved`), room-flow.js (`enterRoom`, `actionAnswer`), seat-store.js. api.js -> player-identity (`player.attach` after every seat answer).
+

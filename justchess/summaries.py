@@ -26,6 +26,13 @@ that the room exists. Otherwise it is ``found: true`` with ``kind``
 and ``endedAt`` (server epoch seconds), ``fen`` and ``pendingJoinRequest``
 (a pending, unexpired join request exists and this is seat A).
 
+Issue #2 (the computer takes over from a player who left): a token that matches
+no seat but belongs to the player the computer replaced (``rooms.replaced_match``)
+answers ``found: true`` from the side they left (seat B), with
+``computerPlaysForYou`` true while the computer plays it, so their device keeps
+the game in "Your games". Once anyone took that side, the old token answers
+``found: false`` like any other token.
+
 Tokens are never logged and never put into an error message.
 """
 
@@ -172,6 +179,21 @@ def summarize(facts: _RoomFacts, seat: rooms.Seat) -> dict[str, object]:
     }
 
 
+def summarize_replaced(facts: _RoomFacts) -> dict[str, object]:
+    """Issue #2: the friend who left, seen from the side the computer took over (seat B, FR6.1).
+
+    ``computerPlaysForYou`` is true while the computer holds that side; after
+    "Stop the computer" the side is empty and waits for them (or anyone) to take it.
+    """
+    side_b = rooms.Seat(0, facts.room.code, "B", None, None, None, 0.0)
+    summary = summarize(facts, side_b)
+    computer_plays = "B" in facts.seats and facts.seats["B"].is_computer
+    return {**summary, "kind": "friend", "computerLevel": facts.room.computer_level if computer_plays else None,
+            "opponent": "joined", "opponentNickname": facts.nicknames.get("A"),
+            "yourTurn": summary["yourTurn"] and not computer_plays, "pendingJoinRequest": False,
+            "computerPlaysForYou": computer_plays}
+
+
 def build_summaries(db: Database, pairs: Iterable[tuple[str, str]], now: float) -> list[dict[str, object]]:
     """Answer every (code, token) pair from one read transaction; nothing is written (BR2.3)."""
     answers: list[dict[str, object]] = []
@@ -184,7 +206,12 @@ def build_summaries(db: Database, pairs: Iterable[tuple[str, str]], now: float) 
                     loaded[code] = _load_room(conn, code, now)
                 facts = loaded[code]
                 seat = rooms.find_seat(conn, code, token) if facts is not None else None
-                answers.append(summarize(facts, seat) if seat is not None else {"code": code, "found": False})
+                if seat is not None:
+                    answers.append(summarize(facts, seat))
+                elif facts is not None and rooms.replaced_match(conn, code, token):
+                    answers.append(summarize_replaced(facts))
+                else:
+                    answers.append({"code": code, "found": False})
         finally:
             conn.execute("ROLLBACK")  # read-only: there is never anything to commit
     return answers

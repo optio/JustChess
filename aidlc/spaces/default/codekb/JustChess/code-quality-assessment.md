@@ -38,3 +38,20 @@ Existing browser tests depend on player-save and player-link, set the nickname f
 
 Risk: `SCHEMA_VERSION` changes do not migrate data (db.py docstring), so this feature must add tables only through `RUNTIME_SCHEMA`. Tests use temporary databases (tests/core/conftest.py, per HANDOVER); a new table needs SQLite and PostgreSQL-adapter coverage like the existing runtime tables. The engine queue is shared with live games, so any computer-vs-computer demo needs the endgame trainer's busy refusal and wait limit. No tests or builds were run for this scan.
 
+## Seats, claims and stand-in findings (2026-12-06, issue #2)
+
+Strengths: rule-bearing docstrings in rooms.py, games.py, api.py and saved.py; refusals returned as `DomainError` with fixed messages; every mutation runs under the room lock in one transaction, with the version checked; engine replies revalidated before they are applied; per-viewer snapshots built once per broadcast; a pure, Node-testable view model.
+
+Constraints and risks for issue #2 (each recorded once here; architecture.md explains the mechanisms):
+
+1. **The computer sits only in seat B** (db.py CHECKs). When seat A left, the remaining player must move to seat A, and every slot-keyed field must move with them (see dependencies.md "Data keyed by slot"). `token_hash` is UNIQUE, so free seat B's hash before writing it to A.
+2. **Returning friend**: today a stand-in join gives a fresh token to anyone who opens the link (`_take_over_computer_seat`). To give the side back to the friend who left, keep the leaver's token hash (and their `player_id` link) through the switch and recognise it on join. Also decide what happens when a stranger opens the link.
+3. **Counting**: the join route calls `games.mark_counted` for any created seat, which would count the substituted game again when the friend returns. The issue says the game stays uncounted from the switch on.
+4. **Claim win after the switch**: claim routes and buttons are turned off in computer mode (`_refuse_in_computer_room`, `claimsOf`). Keeping claim win available needs a deliberate exception or a separate mode flag.
+5. **Computer-mode extras**: `can_switch_side` (any time in computer mode), takeback, hint, resign, and "Wait for a friend instead" (`set_mode(..., "waiting")` deletes the computer seat) would all light up for the new room. Decide which stay.
+6. **Live re-binding**: the hub keeps `Connection.slot` from the hello, and `broadcast_local` does not move a socket whose token now holds the other slot. The client's seat store also keeps the old slot. A slot move needs a `seat-moved` plus re-open, or a hub re-identify.
+7. **set_mode is seat-A-only and online-refusing**: either seat may start the new switch, so it needs its own route or mode transition rather than a relaxed `set_mode`.
+8. **Engine availability**: the switch must roll back with 503 when the engine is down, as `/mode` does today.
+
+Quality ratings for the analyzed files: naming good; error handling good (fixed messages, 409 with the snapshot); function size fair (api.py 2204, app.js 1174, game.js 1045 lines); duplication fair (mode rules spread over rooms, saved, api and pass-along.js); tests present by name for stand-in, sides, takeover, live and saved positions. No tests, builds or coverage were run.
+
