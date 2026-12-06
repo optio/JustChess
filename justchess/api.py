@@ -299,6 +299,12 @@ class ModeRequest(SeatRequest):
     level: str | None = Field(default=None, max_length=16)  # the computer stand-in's level (mode "computer")
 
 
+class ReplaceOpponentRequest(SeatRequest):
+    """Issue #2 body: the seat token and the level of the computer that takes over from the player who left."""
+
+    level: str = Field(min_length=1, max_length=16)
+
+
 class AnswerRequest(SeatRequest):
     """P2 U3 answer body: seat A's token and whether to accept the pending join request.
 
@@ -499,10 +505,11 @@ class Services:
         join_request = rooms.join_request_view(rooms.visible_request(conn, code, now), now)
         computer_view = self.computer_view(code, room, game) if room.mode == rooms.MODE_COMPUTER else None
         stand_in = room.mode == rooms.MODE_COMPUTER and rooms.is_stand_in(conn, code)
+        replaced = stand_in and rooms.replacement_view(conn, code) is not None  # issue #2: "Stop the computer"
         room_view = games.RoomView(code, {"A": room.wins_a, "B": room.wins_b, "draws": room.draws},
                                    presence, rooms.rematch_state(room, presence),
                                    mode=room.mode, computer_level=room.computer_level, join_request=join_request,
-                                   computer=computer_view, stand_in=stand_in,
+                                   computer=computer_view, stand_in=stand_in, replaced=replaced,
                                    can_switch_side=rooms.can_switch_side(conn, code, room, game),
                                    # whole minutes since each person's seat was last seen (coarse on the page)
                                    last_seen={slot: int(max(0.0, now - seat.last_seen_at) // 60) * 60
@@ -1646,26 +1653,34 @@ def _add_room_routes(app: FastAPI) -> None:
             existing = rooms.find_seat(conn, code, token)
             if existing is None and room.mode == rooms.MODE_PASS_ALONG:
                 return _ask_to_join(svc, conn, code, token, address, now)
+            # Issue #2: the friend who left, recognised before their side is taken (D6).
+            returning = existing is None and rooms.replaced_match(conn, code, token)
             joined = rooms.join_room(conn, code, token, now)
             game = games.current_game(conn, code)
             event = None
             if joined.created:
                 games.mark_playing(conn, game, now)
-                games.mark_counted(conn, game)
+                if not rooms.is_replaced_game(conn, code, game.game_id):  # FR3.2: it stays uncounted
+                    games.mark_counted(conn, game)
+                if returning:
+                    rooms.welcome_back(conn, code, joined.seat)
                 rooms.touch_room(conn, code, now)
                 creator = game.colour_of("A")
                 event = notifications.joined_event(code, creator, _side_to_move(game) == creator)
                 outbox.enqueue(conn, event, now)
-            return joined, game.colour_of(joined.seat.slot), event
+            return joined, game.colour_of(joined.seat.slot), event, returning and joined.created
 
         result = await svc.mutate(code, action, viewer_token=token)
         if isinstance(result, rooms.JoinRequestOutcome):
             return await _join_request_answer(svc, background, code, result)
-        joined, colour, event = result
+        joined, colour, event, welcome = result
         if joined.created:
             await svc.hub.broadcast(code)
             svc.schedule_alert(background, event)
-        return {"code": code, "token": joined.token, "slot": joined.seat.slot, "colour": colour}
+        answer = {"code": code, "token": joined.token, "slot": joined.seat.slot, "colour": colour}
+        if welcome:
+            answer["welcomeBack"] = True  # FR6.2: the computer played for them while they were away
+        return answer
 
     @app.get("/api/rooms/{code}")
     async def room_state(request: Request, code: str,
@@ -1802,6 +1817,36 @@ def _add_join_request_routes(app: FastAPI) -> None:
             await svc.hub.broadcast(code)
             logger.info("Room %s switched to %s", code, change.mode)
         return svc.slot_snapshot(code, "A")
+
+    @app.post("/api/rooms/{code}/replace-opponent")
+    async def replace_opponent(request: Request, code: str, body: ReplaceOpponentRequest):
+        """Issue #2: the computer takes over from the opponent who left; answers the caller's snapshot as seat A.
+
+        The opponent's presence is computed as for /claim-win (abandoned only).
+        403 without a seat, 400 for an unknown level, 409 when the switch does
+        not apply, 503 (rolled back) while the engine is unavailable. No push
+        alert is sent (FR6.3); live sockets follow the seat move on broadcast.
+        """
+        code = rooms.normalize_code(code)
+        svc = services(request)
+
+        def action(conn: sqlite3.Connection, now: float) -> rooms.Replacement:
+            seat = rooms.authorize_seat(conn, code, body.token)
+            opponent_slot = rooms.other_slot(seat.slot)
+            opponent = rooms.get_seats(conn, code).get(opponent_slot)
+            presence = rooms.seat_presence(opponent, opponent_slot in svc.hub.connected_slots(code), now,
+                                           svc.gameplay.abandon_after)
+            done = rooms.replace_left_opponent(conn, code, seat, body.level, presence == "abandoned", now)
+            if not svc.engine.available:
+                raise DomainError(503, ENGINE_DOWN)  # rolls the switch back: the computer could never answer
+            _after_action(conn, code, "A", now)  # the remaining player always holds seat A now
+            return done
+
+        done = await svc.mutate(code, action, viewer_token=body.token)
+        logger.info("Room %s: the computer took over seat %s from a player who left", code, done.replaced_slot)
+        asked = await svc.request_reply(code)  # FR2.1: the computer moves at once when it is its turn
+        await svc.hub.broadcast(code)
+        return _snapshot_with(svc, code, "A", asked.message)
 
     @app.post("/api/rooms/{code}/takeover-request")
     async def takeover_request(request: Request, code: str, background: BackgroundTasks,

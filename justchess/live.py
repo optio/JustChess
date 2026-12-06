@@ -15,6 +15,10 @@ Protocol (BR4.4, W8):
   with 1008.
 - When a seat moves to another device, sockets bound to the old seat token get
   ``{"type": "seat-moved"}`` and become watchers.
+- Every broadcast re-identifies each seated socket by its token (issue #2): a
+  token that now holds the other slot (the computer took over seat B and the
+  remaining player moved to seat A) rebinds the socket to that slot, with no
+  ``seat-moved``; a token that holds no seat makes the socket a watcher.
 - P2 U4 (BR7.2): ``send_event(code, message)`` sends one event, the same to
   every socket in the room: ``{"type": "computer", "state", "queuePosition"}``
   when the computer's reply request moves up the queue or its search starts,
@@ -158,12 +162,26 @@ class LiveHub:
         if snapshot_for is None:
             return
         for conn in members:
-            if conn.slot is not None and conn.credential is not None and self._identify(code, conn.credential) is None:
-                conn.slot, conn.token_hash = None, None
-                if self.coordination:
-                    self.coordination.leave(conn.connection_id)
-                await self._send(code, conn, {"type": "seat-moved"})
+            if conn.slot is not None and conn.credential is not None:
+                await self._reidentify(code, conn)
             await self._send(code, conn, {"type": "state", **snapshot_for(conn.slot)})
+
+    async def _reidentify(self, code: str, conn: Connection) -> None:
+        """Check a seated socket's token again: no seat makes it a watcher, another slot rebinds it.
+
+        Issue #2: when the computer takes over seat B from a player who left
+        seat A, the remaining player's token moves from slot B to slot A; their
+        sockets follow it without a ``seat-moved``.
+        """
+        identity = self._identify(code, conn.credential)
+        if identity is None:
+            conn.slot, conn.token_hash = None, None
+            if self.coordination:
+                self.coordination.leave(conn.connection_id)
+            await self._send(code, conn, {"type": "seat-moved"})
+        elif identity[0] != conn.slot:
+            conn.slot, conn.token_hash = identity
+            self._presence(code, conn)
 
     async def send_event(self, code: str, message: dict) -> None:
         """P2 U4 BR7.2: send one event (``computer`` or ``takeback``) to every socket in the room."""

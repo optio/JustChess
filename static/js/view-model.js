@@ -104,6 +104,8 @@ export const CLAIM_DRAW_LABELS = Object.freeze({
 });
 
 export const CLAIM_WIN_LABEL = "Claim win (opponent left)";
+export const COMPUTER_INSTEAD_LABEL = "Play the computer instead"; // issue #2
+export const REPLACED_ANNOUNCEMENT = "The computer now plays your opponent's side.";
 
 export const STATUS_TEXT = Object.freeze({
   reconnecting: "Reconnecting…",
@@ -122,6 +124,7 @@ export const NOTICES = Object.freeze({
   seatsTaken: "This game already has two players.",
   seatLost: "This device is no longer seated in this game.",
   continueExpired: "This continue link has expired or was already used.",
+  welcomeBack: "The computer played for you while you were away. You're back in the game.", // issue #2, FR6.2
 });
 
 const RESULT_GLYPHS = Object.freeze({ "1-0": "1–0", "0-1": "0–1", "1/2-1/2": "½–½" });
@@ -320,16 +323,23 @@ function computerViewOf(snapshot, seat, ctx) {
   };
 }
 
-/** BR3.7: claim buttons only while valid. */
+/**
+ * BR3.7: claim buttons only while valid. Issue #2: computerInstead ("Play the
+ * computer instead") shows exactly when the claim-win button does (FR1.1); both
+ * are gone once the computer plays the opponent's side (FR5.3).
+ */
 function claimsOf(snapshot, seat, yourMove) {
   const playing = snapshot.status === "playing";
-  if (snapshot.mode === "computer") return { draw: null, drawLabel: null, win: false, winLabel: CLAIM_WIN_LABEL }; // BR3.6
+  if (snapshot.mode === "computer") { // BR3.6
+    return { draw: null, drawLabel: null, win: false, winLabel: CLAIM_WIN_LABEL, computerInstead: false, computerInsteadLabel: COMPUTER_INSTEAD_LABEL };
+  }
   let draw = null;
   if (playing && yourMove && snapshot.claimableDraw) {
     draw = Object.hasOwn(CLAIM_DRAW_LABELS, snapshot.claimableDrawReason) ? snapshot.claimableDrawReason : "unknown";
   }
-  const win = playing && seat && presenceOf(snapshot, otherSlot(snapshot.slot)) === "abandoned";
-  return { draw, drawLabel: draw ? CLAIM_DRAW_LABELS[draw] : null, win: Boolean(win), winLabel: CLAIM_WIN_LABEL };
+  const win = Boolean(playing && seat && presenceOf(snapshot, otherSlot(snapshot.slot)) === "abandoned");
+  return { draw, drawLabel: draw ? CLAIM_DRAW_LABELS[draw] : null, win, winLabel: CLAIM_WIN_LABEL,
+    computerInstead: win, computerInsteadLabel: COMPUTER_INSTEAD_LABEL };
 }
 
 /** BR3.5: scoresheet rows, the newest move and the result cell. */
@@ -542,10 +552,13 @@ export function announcement(previous, next, viewerColour = null) {
     const title = endTitle(next.endReason);
     const winner = winnerOf(next.result);
     parts.push(`Game over — ${title}. ${winner ? `${colourName(winner)} wins.` : "Draw."}`);
+  } else if (previous.mode === "computer" && previous.standIn && next.mode === "online") {
+    // checked before "joined": a person taking the computer's seat is a take-over (FR4.3, issue #2)
+    parts.push("Your friend took over from the computer.");
   } else if (["empty", "computer"].includes(presenceOf(previous, "B")) && !["empty", "computer"].includes(presenceOf(next, "B"))) {
     parts.push("Your opponent joined."); // a person took seat B (never pass-along or the computer)
-  } else if (previous.mode === "computer" && previous.standIn && next.mode === "online") {
-    parts.push("Your friend took over from the computer.");
+  } else if (previous.mode === "online" && next.mode === "computer" && next.replaced) {
+    parts.push(REPLACED_ANNOUNCEMENT); // issue #2: the computer took over from the opponent who left
   }
   return parts.length ? parts.join(" ") : null;
 }

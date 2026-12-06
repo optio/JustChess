@@ -141,6 +141,7 @@ class RoomView:
     join_request: dict[str, float] | None = None  # P2 U3: shown to seat A only
     computer: dict[str, object] | None = None  # P2 U4 BR7.1: the computer's state, None for friend rooms
     stand_in: bool = False  # the computer holds seat B of a friend room until a friend joins
+    replaced: bool = False  # issue #2: that stand-in took over this game from a player who left
     can_switch_side: bool = False  # seat A may take the other colour now (rooms.can_switch_side)
     last_seen: dict[str, int] = field(default_factory=dict)  # slot -> seconds since last seen, whole minutes
 
@@ -635,6 +636,7 @@ class GameView:
                             and (viewer_slot == "A" or room.mode == "online") else None),
             "computer": dict(room.computer) if room.computer is not None else None,
             "standIn": room.stand_in,
+            "replaced": room.replaced,
             "canSwitchSides": room.can_switch_side and viewer_slot == "A",
         }
 

@@ -278,5 +278,21 @@ justchess/players.py with `_add_player_routes` in api.py: anonymous players, has
 
 ## Saved Position Seams
 
-Not a component yet: the points a saved-positions feature plugs into. Games Module replay (moves are the source of truth), the additive `RUNTIME_SCHEMA` in db.py, the stateless Endgame Trainer play route as the model for playing a position against the computer, computer room creation for a full game, and the Trainer Hub tab registry. See architecture.md "Saved-positions seams".
+Not a component yet: the points a saved-positions feature plugs into. Games Module replay (moves are the source of truth), the additive `RUNTIME_SCHEMA` in db.py, the stateless Endgame Trainer play route as the model for playing a position against the computer, computer room creation for a full game, and the Trainer Hub tab registry. See architecture.md "Saved-positions seams". (Historical: built since; see Saved Positions.)
+
+## Saved Positions
+
+justchess/saved.py with `_add_saved_routes` in api.py: save, list, rename, delete and start positions (runtime tables `saved_positions`, `room_origins`), reset to the saved position, take over a side in a watch room, best line. `computer_slots` decides which seats the computer plays. Client: training Saved tab, game.js `buildSavedRow`, app.js watch loop (one computer move every 3 s, pause/step, best line once per position).
+
+## Computer Stand-in
+
+rooms.py `set_mode(..., "computer")` -> `_start_stand_in`, `is_stand_in`, `_take_over_computer_seat`; runtime table `room_stand_ins`. The computer plays seat B of a friend room that is still waiting, and a joiner later takes that seat with a fresh token. Only seat A can start it, only from `waiting`, and it leaves back to `waiting`. Stand-in games are uncounted until a friend joins. Client: game.js level dialog plus "Play the computer" and "Wait for a friend instead" (pass-along.js `controlsFor`), app.js `onPlayComputerWhileWaiting`, snapshot `standIn`.
+
+## Seat Presence and Claim Win
+
+rooms.py `seat_presence`/`is_abandoned`/`touch_seat`, the live hub's connected slots (or `live_presence` rows across instances), `games.claim_win`, the api.py `/claim-win` route, and view-model.js `claimsOf`/`statusOf` ("<name> was last seen …", the "Claim win (opponent left)" button). The threshold is gameplay.yaml `rooms.claim_win_away_hours` (24 h). The claim is refused in computer mode.
+
+## Room Modes and Seat Moves
+
+rooms.py `join_room`, `switch_side`/`can_switch_side`, takeover requests (`create_takeover_request`, `_answer_takeover`, `_hand_over_seat`), continue links, plus api.py's `/join`, `/side`, `/takeover-request`, `/join-request/answer` and `/continue` routes. All seat-bound room data is keyed by slot A/B, and the live hub tells displaced devices `seat-moved`.
 

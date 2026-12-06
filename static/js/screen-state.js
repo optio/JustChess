@@ -38,7 +38,7 @@
 export const ROOM_VIEWS = Object.freeze(["joining", "waiting", "playing", "gameOver", "watching"]);
 export const VIEWS = Object.freeze(["lobby", "notFound", ...ROOM_VIEWS]);
 
-const SEAT_NOTICES = new Set(["storageBlocked", "staleSeat"]);
+const SEAT_NOTICES = new Set(["storageBlocked", "staleSeat", "welcomeBack"]);
 
 export function notFoundMessage(code) {
   return code ? `No room with code ${code}. Check the code or start a new game.` : "No room with that code. Check the code or start a new game.";

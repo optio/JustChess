@@ -83,6 +83,12 @@
  * opened again, now seated. Declined, lapsed, busy, declined_recently and too
  * many requests show their text with "Back to your games".
  *
+ * The computer takes over from a player who left (issue #2): "Play the computer
+ * instead" posts /replace-opponent with the dialog's level (remembered like the
+ * stand-in's). The answer is the caller's snapshot as seat A; whenever a
+ * snapshot shows this device's token in another slot, the stored seat and the
+ * notification seat follow it (followSeatSlot), so nothing needs a reload.
+ *
  * Play the computer (P2 U4, W1-W7, BR5.4, BR8.2-BR8.3; 2026-11-15): a player
  * starts a game and presses "Play the computer" on the waiting screen; the
  * difficulty dialog's level is remembered (computer.js writeChoice) and posted
@@ -357,6 +363,11 @@ export function startApp({
           writeChoice(choiceStorage, { ...readChoice(choiceStorage), level });
           return seatAction((code, token) => api.setMode(code, token, "computer", level));
         },
+        // Issue #2: the computer takes over from the opponent who left, at the level chosen in the dialog.
+        onReplaceLeftOpponent: (level) => {
+          writeChoice(choiceStorage, { ...readChoice(choiceStorage), level });
+          return seatAction((code, token) => api.replaceOpponent(code, token, level));
+        },
         onSwitchSide: (colour) => seatAction((code, token) => api.switchSide(code, token, colour)),
         onAnswerRequest: answerRequest,
         onAskTakeover: askTakeover,
@@ -479,7 +490,10 @@ export function startApp({
     if (finished && endPhase === null) sequence = state.transition === "ended" ? "animate" : "instant";
     if (!finished && endPhase !== null) clearEnd();
     if (sequence) endPhase = "sequence";
-    if (snapshotChanged) noteComputerSnapshot(state.snapshot);
+    if (snapshotChanged) {
+      noteComputerSnapshot(state.snapshot);
+      followSeatSlot(state.code, state.snapshot);
+    }
     const view = drawGame(game);
     if (sequence) startEnd(game, view, sequence === "instant");
     if (snapshotChanged) {
@@ -674,6 +688,19 @@ export function startApp({
         computerUi.hint = null;
       },
     });
+  }
+
+  /**
+   * Issue #2 (FR2.2, FR2.3): when the computer takes over from a player who left seat A,
+   * the remaining player's token moves from seat B to seat A. The snapshot shows the slot
+   * this device now holds; the stored seat and the notification seat follow it.
+   */
+  function followSeatSlot(code, snapshot) {
+    if (!code || !roomToken || !snapshot || (snapshot.slot !== "A" && snapshot.slot !== "B")) return;
+    const stored = seats.get(code);
+    if (!stored || stored.token !== roomToken || stored.slot === snapshot.slot) return;
+    storeSeat(code, { token: roomToken, slot: snapshot.slot });
+    notify.setSeat({ code, token: roomToken, slot: snapshot.slot });
   }
 
   function storeSeat(code, seat) {

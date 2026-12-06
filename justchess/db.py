@@ -36,6 +36,13 @@ ownership. Version 4 previously added, over version 3:
   deleted with their room.
 
 New columns sit at the end of their tables so positional reads stay valid.
+
+Runtime tables (``RUNTIME_SCHEMA``) are additive coordination and feature
+tables created with ``IF NOT EXISTS`` on every start; they never change the
+schema version. ``room_replacements`` (2026-12-06, issue #2) remembers, per
+room, the game in which the computer took over from a player who left: that
+game's id (it stays uncounted), the replaced player's id and old seat-token
+hash, so the friend who left is recognised in "Your games" and on return.
 """
 
 from __future__ import annotations
@@ -454,6 +461,13 @@ CREATE TABLE IF NOT EXISTS request_addresses (
 CREATE TABLE IF NOT EXISTS room_stand_ins (
     room_code TEXT PRIMARY KEY REFERENCES rooms(code) ON DELETE CASCADE,
     started_at DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS room_replacements (
+    room_code TEXT PRIMARY KEY REFERENCES rooms(code) ON DELETE CASCADE,
+    game_id INTEGER NOT NULL,
+    player_id TEXT,
+    token_hash TEXT,
+    replaced_at DOUBLE PRECISION NOT NULL
 );
 CREATE TABLE IF NOT EXISTS room_declines (
     room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,

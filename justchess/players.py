@@ -79,9 +79,22 @@ def profile(conn, token):
     def computer_room(row) -> bool:
         return row["mode"] == "computer" and row["stand_in"] is None
 
-    return {"playerId": player["player_id"], "nickname": player["nickname"], "seats": [
-        {"code": row["room_code"], "slot": row["slot"], "token": token, "kind": "computer" if computer_room(row) else "friend",
-         "computerLevel": row["computer_level"] if computer_room(row) else None} for row in rows]}
+    seats = [{"code": row["room_code"], "slot": row["slot"], "token": token, "kind": "computer" if computer_room(row) else "friend",
+              "computerLevel": row["computer_level"] if computer_room(row) else None} for row in rows]
+    return {"playerId": player["player_id"], "nickname": player["nickname"], "seats": seats + replaced_seats(conn, player, token)}
+
+
+def replaced_seats(conn, player, token):
+    """Issue #2: rooms where the computer took over this player's side and nobody has taken it yet (FR6.1).
+
+    Listed on every device of the player as a friend seat B; opening it joins
+    through the link with the player token, which takes the side back.
+    """
+    from justchess import rooms
+    rows = conn.execute("SELECT room_code FROM room_replacements WHERE player_id = ? ORDER BY replaced_at DESC LIMIT 50",
+                        (player["player_id"],)).fetchall()
+    return [{"code": row["room_code"], "slot": "B", "token": token, "kind": "friend", "computerLevel": None}
+            for row in rows if rooms.replaced_match(conn, row["room_code"], token)]
 
 
 def restore(conn, recovery, now):

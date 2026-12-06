@@ -80,6 +80,29 @@ seated player answers (``answer_request`` with a ``choice``):
 The taken seat gets the request's token hash; its continue token, player link
 and push subscriptions go, and the caller tells the displaced devices
 (``Answer.displaced``) that they now watch. The seat keeps its room score.
+
+The computer takes over from a player who left (2026-12-06, GitHub issue #2):
+in an online room with two people, a seated player whose opponent is abandoned
+(the same rule as claiming the win) may let the computer play the absent side
+instead (``replace_left_opponent``).
+
+- The computer may only sit in seat B, so when seat A left, the remaining
+  player moves from B to A in the same transaction: seat B becomes the
+  computer first (freeing the unique token hash), seat A takes the remaining
+  player's token hash, player link and last-seen time, the room score columns
+  swap, ``white_slot`` flips for every game of the room (everyone keeps their
+  colours), and the slot-keyed notification and presence rows move from B to A.
+  The absent player's rows are deleted and the rematch request is cleared.
+- The room then is an ordinary computer stand-in at the chosen level (mode
+  ``computer``, a ``room_stand_ins`` row), so the stand-in tools, "Wait for a
+  friend" and a joiner taking over the computer's seat all work as before.
+- The current game stops counting. The ``room_replacements`` runtime row keeps
+  that game's id and the replaced player's id and old seat-token hash (hashes
+  only), so a later join never counts that game again (``is_replaced_game``)
+  and the friend who left is recognised (``replaced_match``) while that game is
+  current and seat B is the computer or empty. Their old token matches no seat
+  any more: they take the side back through the link like anyone else, and
+  ``welcome_back`` links the new seat to their player.
 """
 
 from __future__ import annotations
@@ -647,6 +670,150 @@ def _start_stand_in(conn: sqlite3.Connection, code: str, room: Room, level: str,
     return ModeChange(MODE_COMPUTER, changed=True)
 
 
+# --- the computer takes over from a player who left (2026-12-06, issue #2) -------
+
+NOT_REPLACEABLE = "The computer can only take over while two people play this game"
+# Slot-keyed notification and presence rows that follow a person between seats.
+SLOT_TABLES = ("push_subscriptions", "alert_records", "notification_outbox", "notification_deliveries",
+               "live_presence")
+
+
+@dataclass(frozen=True)
+class Replacement:
+    """What ``replace_left_opponent`` did: whether the remaining player moved from B to A, and who was replaced."""
+
+    swapped: bool
+    replaced_slot: str
+    old_token_hash: str
+
+
+@dataclass(frozen=True)
+class ReplacementRow:
+    """A ``room_replacements`` row: the game the computer took over and the replaced player's identity (hashes only)."""
+
+    game_id: int
+    player_id: str | None
+    token_hash: str | None
+    replaced_at: float
+
+
+def _delete_slot_rows(conn: sqlite3.Connection, code: str, slot: str) -> None:
+    for table in SLOT_TABLES:
+        conn.execute(f"DELETE FROM {table} WHERE room_code = ? AND slot = ?", (code, slot))
+
+
+def _seat_to_computer(conn: sqlite3.Connection, code: str) -> None:
+    """Seat B becomes the computer: no token, continue token or player link (db.py CHECKs)."""
+    conn.execute("UPDATE seats SET is_computer = 1, token_hash = NULL, continue_token_hash = NULL, "
+                 "continue_expires_at = NULL, player_id = NULL WHERE room_code = ? AND slot = 'B'", (code,))
+
+
+def _move_b_to_a(conn: sqlite3.Connection, code: str) -> None:
+    """The person in seat B takes seat A with everything stored per seat (D3); B becomes the computer."""
+    row = conn.execute("SELECT token_hash, player_id, last_seen_at FROM seats WHERE room_code = ? AND slot = 'B'",
+                       (code,)).fetchone()
+    _delete_slot_rows(conn, code, "A")
+    _seat_to_computer(conn, code)  # frees the unique token hash before seat A takes it
+    conn.execute("UPDATE seats SET token_hash = ?, continue_token_hash = NULL, continue_expires_at = NULL, "
+                 "player_id = ?, last_seen_at = ? WHERE room_code = ? AND slot = 'A'",
+                 (row["token_hash"], row["player_id"], row["last_seen_at"], code))
+    conn.execute("UPDATE rooms SET wins_a = wins_b, wins_b = wins_a WHERE code = ?", (code,))
+    conn.execute("UPDATE games SET white_slot = CASE WHEN white_slot = 'A' THEN 'B' ELSE 'A' END WHERE room_code = ?",
+                 (code,))
+    for table in SLOT_TABLES:
+        conn.execute(f"UPDATE {table} SET slot = 'A' WHERE room_code = ? AND slot = 'B'", (code,))
+
+
+def replace_left_opponent(conn: sqlite3.Connection, code: str, seat: Seat, level: str, opponent_abandoned: bool,
+                          now: float) -> Replacement:
+    """The computer takes the seat of the player who left; the remaining player ends up in seat A.
+
+    400 for an unknown level. 409 unless the room is online with two people (no
+    computer seat), the game is playing and the opponent is abandoned; nothing
+    is written before a refusal. Then, in the caller's transaction: the seat
+    swap when seat A left (D3), the stand-in at ``level`` (D1), the current game
+    uncounted with its version bumped, and the ``room_replacements`` row (D2).
+    """
+    if level not in COMPUTER_LEVELS:
+        raise DomainError(400, UNKNOWN_LEVEL)
+    room, seats = get_room(conn, code), get_seats(conn, code)
+    if room.mode != MODE_ONLINE or set(seats) != set(SLOTS) or any(s.is_computer for s in seats.values()):
+        raise DomainError(409, NOT_REPLACEABLE)
+    game = games.current_game(conn, code)
+    games.require_playing(game)
+    if not opponent_abandoned:
+        raise DomainError(409, games.NOT_AWAY_LONG_ENOUGH)
+    absent_slot = other_slot(seat.slot)
+    absent = conn.execute("SELECT token_hash, player_id FROM seats WHERE room_code = ? AND slot = ?",
+                          (code, absent_slot)).fetchone()
+    if absent_slot == "A":
+        _move_b_to_a(conn, code)
+    else:
+        _delete_slot_rows(conn, code, "B")
+        _seat_to_computer(conn, code)
+    clear_rematch(conn, code)
+    conn.execute("UPDATE rooms SET mode = ?, computer_level = ? WHERE code = ?", (MODE_COMPUTER, level, code))
+    conn.execute("INSERT INTO room_stand_ins (room_code, started_at) VALUES (?, ?) ON CONFLICT (room_code) DO NOTHING",
+                 (code, now))
+    conn.execute("UPDATE games SET counted = 0, version = version + 1 WHERE game_id = ?", (game.game_id,))
+    conn.execute("INSERT INTO room_replacements (room_code, game_id, player_id, token_hash, replaced_at) "
+                 "VALUES (?, ?, ?, ?, ?) ON CONFLICT (room_code) DO UPDATE SET game_id = excluded.game_id, "
+                 "player_id = excluded.player_id, token_hash = excluded.token_hash, replaced_at = excluded.replaced_at",
+                 (code, game.game_id, absent["player_id"], absent["token_hash"], now))
+    return Replacement(absent_slot == "A", absent_slot, absent["token_hash"] or "")
+
+
+def replacement_view(conn: sqlite3.Connection, code: str) -> ReplacementRow | None:
+    """The room's ``room_replacements`` row while its game is still the room's current game, else None."""
+    row = conn.execute("SELECT * FROM room_replacements WHERE room_code = ?", (code,)).fetchone()
+    if row is None or games.current_game(conn, code).game_id != row["game_id"]:
+        return None
+    return ReplacementRow(row["game_id"], row["player_id"], row["token_hash"], row["replaced_at"])
+
+
+def replaced_match(conn: sqlite3.Connection, code: str, token: str | None) -> bool:
+    """True when ``token`` belongs to the player the computer replaced, whose side nobody has taken yet (D6).
+
+    The token matches the replaced seat-token hash, or is a session of the
+    replaced player; the replaced game is still current; seat B is the computer
+    or empty. Hashes are compared in constant time; the token is never logged.
+    """
+    if not token:
+        return False
+    replaced = replacement_view(conn, code)
+    if replaced is None:
+        return False
+    seat_b = get_seats(conn, code).get("B")
+    if seat_b is not None and not seat_b.is_computer:
+        return False
+    if token_matches(token, replaced.token_hash):
+        return True
+    if replaced.player_id is None:
+        return False
+    from justchess import players
+    session = players.digest(token)
+    return session is not None and conn.execute(
+        "SELECT 1 FROM player_sessions WHERE token_hash = ? AND player_id = ?",
+        (session, replaced.player_id)).fetchone() is not None
+
+
+def welcome_back(conn: sqlite3.Connection, code: str, seat: Seat) -> None:
+    """The friend who left took their side back: link the new seat to their player when it is free to (D6)."""
+    replaced = replacement_view(conn, code)
+    if replaced is None or replaced.player_id is None:
+        return
+    taken = conn.execute("SELECT 1 FROM seats WHERE room_code = ? AND player_id = ?",
+                         (code, replaced.player_id)).fetchone()
+    if taken is None:
+        conn.execute("UPDATE seats SET player_id = ? WHERE seat_id = ?", (replaced.player_id, seat.seat_id))
+
+
+def is_replaced_game(conn: sqlite3.Connection, code: str, game_id: int) -> bool:
+    """True when ``game_id`` is the game the computer took over in (it never counts, FR3.2)."""
+    row = conn.execute("SELECT game_id FROM room_replacements WHERE room_code = ?", (code,)).fetchone()
+    return row is not None and row["game_id"] == game_id
+
+
 CANNOT_SWITCH = "You can't switch sides now"
 UNKNOWN_COLOUR = "Unknown colour"
 
@@ -910,6 +1077,7 @@ def list_idle_rooms(conn: sqlite3.Connection, cutoff: float) -> list[str]:
 def delete_room(conn: sqlite3.Connection, code: str) -> None:
     """Delete the room and its seats. Games data must be deleted first by Games."""
     conn.execute("DELETE FROM room_stand_ins WHERE room_code = ?", (code,))
+    conn.execute("DELETE FROM room_replacements WHERE room_code = ?", (code,))
     conn.execute("DELETE FROM room_origins WHERE room_code = ?", (code,))
     conn.execute("DELETE FROM seats WHERE room_code = ?", (code,))
     conn.execute("DELETE FROM rooms WHERE code = ?", (code,))

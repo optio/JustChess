@@ -14,6 +14,9 @@
  *                                   last 7 days (BR3.1); entries are summaries or
  *                                   { seat, summary } pairs
  *   rowModel(summary, now)          { code, href, label, meta, pill, finished, squares, ariaLabel }
+ *                                   issue #2: a computerPlaysForYou summary reads
+ *                                   "The computer is playing for you · CODE" with the
+ *                                   pill "Take your seat"
  *   staleRowModel(seat)             the row for a stored seat without live data
  *   relativeTime(thenMs, nowMs)     "just now", "4 min ago", "2 h ago", "yesterday", "3 days ago"
  *   thumbnailSquares(fen, colour)   64 { dark, piece } cells, the player's side at the bottom
@@ -40,6 +43,9 @@ const END_REASONS = {
   resigned: "resigned",
 };
 const RESULT_PILLS = { won: "You won", lost: "You lost", drawn: "Draw" };
+// Issue #2: the friend who left, while the computer plays their side.
+export const COMPUTER_PLAYS_FOR_YOU = "The computer is playing for you";
+export const TAKE_YOUR_SEAT = "Take your seat";
 
 function capitalise(word) {
   return word ? word[0].toUpperCase() + word.slice(1) : "";
@@ -125,6 +131,7 @@ function label(summary) {
 }
 
 function baseLabel(summary) {
+  if (summary.computerPlaysForYou === true) return `${COMPUTER_PLAYS_FOR_YOU} · ${summary.code}`; // issue #2, FR6.1
   if (summary.kind === "computer") return `Computer, ${LEVEL_NAMES[summary.computerLevel] || "unknown level"}`;
   if (summary.passAlong) return `Pass-along · ${summary.code}`;
   if (summary.opponent !== "joined") return `Waiting for a friend · ${summary.code}`;
@@ -138,6 +145,7 @@ function pill(summary) {
     const text = RESULT_PILLS[summary.result];
     return text ? { text, tone: summary.result } : { text: "Ended", tone: "ended" };
   }
+  if (summary.computerPlaysForYou === true) return { text: TAKE_YOUR_SEAT, tone: "your-move" };
   // A friend room nobody joined yet still waits, also after a left pass-along game.
   if (summary.status === "waiting" || (summary.kind !== "computer" && summary.opponent === "waiting" && !summary.passAlong)) {
     return { text: "Waiting", tone: "waiting" };

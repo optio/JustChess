@@ -9,6 +9,9 @@
  *        empty; "Wait for a friend instead" and the note (PRACTICE_NOTE or STAND_IN_NOTE) for
  *        seat A in pass-along or with the computer standing in; switchTo ("white" | "black")
  *        when the snapshot's canSwitchSides lets seat A take the other colour, else null.
+ *        Issue #2: when the stand-in took over from an opponent who left (snapshot.replaced),
+ *        stopLabel is "Stop the computer" and the note is REPLACED_NOTE; otherwise there is no
+ *        stopLabel and the button keeps WAIT_LABEL ("Wait for a friend instead").
  *
  *   countdownText(secondsLeft) -> "m:ss"           never negative
  *   bannerText(colour, secondsLeft)                "Someone wants to join as Black. They will take over
@@ -55,6 +58,10 @@ export const PASS_ALONG_SUB = "Hand the device over after each move. The invite 
 export const PRACTICE_NOTE = "Practice game: the room score changes only once a friend joins.";
 export const STAND_IN_NOTE = "The computer plays until your friend opens the invite link, then they take over from this position. The room score starts counting then.";
 export const PRACTICE_OVER = "Practice game over";
+// Issue #2: the computer took over from an opponent who left.
+export const WAIT_LABEL = "Wait for a friend instead";
+export const STOP_COMPUTER_LABEL = "Stop the computer";
+export const REPLACED_NOTE = "The computer plays your opponent's side. Anyone with the game link can take it back from this position. This game doesn't count toward the room score.";
 
 const FINAL_PHASES = new Set(["accepted", "declined", "lapsed", "unknown"]);
 const REFUSALS = new Set(["busy", "declined_recently", "too_many"]);
@@ -76,6 +83,9 @@ export function controlsFor(snapshot, { watching = false } = {}) {
   // The server says when seat A may take the other colour (canSwitchSides).
   const switchTo = snapshot.canSwitchSides ? (snapshot.colour === "white" ? "black" : "white") : null;
   if (snapshot.mode === "pass_along") return { ...none, switchTo, waitForFriend: true, practiceNote: true, note: PRACTICE_NOTE };
+  if (snapshot.mode === "computer" && snapshot.standIn && snapshot.replaced) {
+    return { ...none, switchTo, waitForFriend: true, practiceNote: true, note: REPLACED_NOTE, stopLabel: STOP_COMPUTER_LABEL };
+  }
   if (snapshot.mode === "computer" && snapshot.standIn) return { ...none, switchTo, waitForFriend: true, practiceNote: true, note: STAND_IN_NOTE };
   if (snapshot.mode === "waiting" && seatB === "empty") return { ...none, switchTo, playHere: true, playComputer: true };
   return { ...none, switchTo };

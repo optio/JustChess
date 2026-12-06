@@ -29,3 +29,9 @@ Plain ES modules and DOM APIs; native dialog.showModal is already used by sharin
 
 FastAPI with Pydantic request models; python-chess for FEN, SAN and replay; local Stockfish through the engine queue; SQLite or PostgreSQL (psycopg) via the db/postgres adapter. All are already present, so the feature needs nothing new.
 
+## Current focused verification (2026-12-06)
+
+- Persistence is now schema version **5** (db.py `SCHEMA_VERSION = 5`; the version 4 named in the table above is historical). Version 5 adds `players`, `player_sessions` and `seats.player_id`. Additive runtime tables (`CREATE TABLE IF NOT EXISTS`, both backends) hold `live_presence`, `work_claims`, `notification_outbox`, `notification_deliveries`, `rate_windows`, `request_addresses`, `room_stand_ins`, `room_declines`, `saved_positions` and `room_origins`.
+- PostgreSQL runs with a small idle-connection pool, per-room advisory locks (`pg_advisory_xact_lock`) and `pg_notify` room invalidation. Serverless mode (`VERCEL=1`) finishes engine work inside the request under a `work_claims` lease and uses the shared rate limiters.
+- Issue #2 needs no new technology: FastAPI, python-chess, the existing engine queue and the db adapter cover it. Library versions were not re-read from uv.lock in this run.
+

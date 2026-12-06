@@ -59,6 +59,13 @@
  * "Resign" and "Keep playing"; Escape or "Keep playing" closes it and focus
  * goes back to the Resign button. The score line is view.score.line. Extra
  * deps: onTakeback(), onHint(), onResign() (after the confirm), onComputerRetry().
+ *
+ * Issue #2: "Play the computer instead" (data-testid computer-instead) sits
+ * beside "Claim win (opponent left)" and shows under the same condition
+ * (view.claims.computerInstead). It opens the difficulty dialog with its own
+ * title and text and calls deps.onReplaceLeftOpponent(level); Cancel changes
+ * nothing. After the switch the stand-in's stop button reads "Stop the computer"
+ * (view.passAlong.stopLabel).
  */
 
 import { createBoard } from "../board/board.js";
@@ -67,7 +74,7 @@ import { parseUci } from "../board/geometry.js";
 import { createHintArrow } from "../board/hint-arrow.js";
 import { captureLabel, capturedPieces } from "../captures.js";
 import { LEVELS, LEVEL_NAMES, NO_ANSWER_TEXT, RESIGN_QUESTION } from "../computer.js";
-import { BANNER_REFRESH_MS, PRACTICE_NOTE, bannerText, requestDeadline, takeoverBannerText, takeoverChoices } from "../pass-along.js";
+import { BANNER_REFRESH_MS, PRACTICE_NOTE, WAIT_LABEL, bannerText, requestDeadline, takeoverBannerText, takeoverChoices } from "../pass-along.js";
 import { renderSettingsPanel } from "../settings-panel.js";
 import { STATUS_TEXT } from "../view-model.js";
 import { createOverlay } from "./overlay.js";
@@ -183,6 +190,11 @@ function buildCapturedRow() {
 }
 
 export const LEVEL_DIALOG_TEXT = "The computer plays until your friend opens the invite link, then they take over from the current position.";
+// Issue #2: the same dialog when the computer takes over from an opponent who left.
+export const REPLACE_DIALOG_COPY = Object.freeze({
+  title: "Play the computer instead",
+  text: "The computer plays your opponent's side from the current position. Anyone with the game link, your friend too, can take it back. This game won't count toward the room score.",
+});
 
 /**
  * "Play the computer": a modal asking for the computer's difficulty first.
@@ -230,9 +242,12 @@ function buildLevelDialog(getLevel) {
 
   return {
     element: dialog,
-    open(from) {
+    /** copy: { title, text } for another use of the same choice (issue #2); the stand-in copy otherwise. */
+    open(from, copy = null) {
       if (settle) return Promise.resolve(null);
       trigger = from;
+      title.textContent = copy ? copy.title : "Play the computer";
+      text.textContent = copy ? copy.text : LEVEL_DIALOG_TEXT;
       const wanted = LEVELS.includes(getLevel()) ? getLevel() : "casual";
       const checked = group.querySelector(`input[value="${wanted}"]`);
       checked.checked = true;
@@ -270,6 +285,7 @@ function buildPassAlongRow(call, levelDialog) {
       computer.hidden = !controls.playComputer;
       instead.hidden = start.hidden && computer.hidden; // "Or instead:" above the alternatives to waiting
       stop.hidden = !controls.waitForFriend;
+      stop.textContent = controls.stopLabel || WAIT_LABEL; // "Stop the computer" after it replaced a player who left
       note.hidden = !controls.practiceNote;
       note.textContent = controls.note || PRACTICE_NOTE;
       row.hidden = start.hidden && computer.hidden && stop.hidden && note.hidden;
@@ -666,7 +682,9 @@ export function createGameScreen(container, deps = {}) {
   const claims = make("div", { className: "claims" });
   const claimDraw = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "claim-draw" });
   const claimWin = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "claim-win" });
-  claims.append(claimDraw, claimWin);
+  // Issue #2: beside "Claim win (opponent left)", offered under exactly the same condition.
+  const computerInstead = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "computer-instead" });
+  claims.append(claimDraw, claimWin, computerInstead);
 
   const notices = make("ul", { className: "notices", "data-testid": "notices" });
 
@@ -811,6 +829,10 @@ export function createGameScreen(container, deps = {}) {
   root.addEventListener("keydown", onKeydown);
   busyClick(claimDraw, () => call("onClaimDraw"));
   busyClick(claimWin, () => call("onClaimWin"));
+  busyClick(computerInstead, async () => {
+    const level = await levelDialog.open(computerInstead, REPLACE_DIALOG_COPY);
+    if (level) await call("onReplaceLeftOpponent", level); // Cancel changes nothing (FR1.3)
+  });
   sheetToggle.addEventListener("click", () => {
     sheetExpanded = !sheetExpanded;
     applySheetCollapse();
@@ -890,7 +912,9 @@ export function createGameScreen(container, deps = {}) {
     claimDraw.textContent = view.claims.drawLabel || "";
     claimWin.hidden = !view.claims.win;
     claimWin.textContent = view.claims.winLabel;
-    claims.hidden = claimDraw.hidden && claimWin.hidden;
+    computerInstead.hidden = !view.claims.computerInstead;
+    computerInstead.textContent = view.claims.computerInsteadLabel || "";
+    claims.hidden = claimDraw.hidden && claimWin.hidden && computerInstead.hidden;
   }
 
   function renderNotices(list) {
