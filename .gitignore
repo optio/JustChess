@@ -266,3 +266,6 @@ build-version.txt
 
 # Node.js dependencies
 node_modules/
+
+# App shell rendered for the CDN by the Vercel build (justchess/shell.py)
+static/app-shell.html

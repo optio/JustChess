@@ -4,7 +4,7 @@
   "regions": [
     "fra1"
   ],
-  "installCommand": "uv sync --frozen --no-dev && uv run --frozen python prepare_vercel_stockfish.py && uv run --frozen python -m justchess.version --write build-version.txt",
+  "installCommand": "uv sync --frozen --no-dev && uv run --frozen python prepare_vercel_stockfish.py && uv run --frozen python -m justchess.version --write build-version.txt && uv run --frozen python -m justchess.shell --write static/app-shell.html",
   "functions": {
     "app.py": {
       "maxDuration": 300,
@@ -16,6 +16,24 @@
     {
       "path": "/api/cron/maintenance",
       "schedule": "17 3 * * *"
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/",
+      "destination": "/static/app-shell.html"
+    },
+    {
+      "source": "/r/:code",
+      "destination": "/static/app-shell.html"
+    },
+    {
+      "source": "/learn",
+      "destination": "/static/app-shell.html"
+    },
+    {
+      "source": "/learn/:path*",
+      "destination": "/static/app-shell.html"
     }
   ]
 }

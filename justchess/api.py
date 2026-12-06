@@ -184,13 +184,12 @@ import chess
 from fastapi import BackgroundTasks, Body, FastAPI, Header, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 import stockfish_install
 from justchess import DomainError, analysis, computer, endgames, games, housekeeping, lessons, notifications, players, puzzles, ratelimit, rooms, saved, summaries
 from justchess.coordination import Coordination, AddressBook
-from justchess import outbox, work
+from justchess import outbox, shell, work
 from justchess import engine as engine_module
 from justchess import gameplay as gameplay_module
 from justchess import vapid as vapid_keys
@@ -1150,7 +1149,6 @@ def create_app(*, db_path: PathSetting = None, clock: Callable[[], float] = time
     app.add_middleware(OriginGuardMiddleware, configured_origin=origin or os.environ.get("JUSTCHESS_ORIGIN"))
     app.add_middleware(EngineGateMiddleware)
     app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
-    templates = Jinja2Templates(directory=str(ROOT / "templates"))
 
     @app.exception_handler(DomainError)
     async def domain_error(_request: Request, error: DomainError) -> JSONResponse:
@@ -1158,7 +1156,7 @@ def create_app(*, db_path: PathSetting = None, clock: Callable[[], float] = time
         headers = {"Retry-After": RETRY_AFTER_SECONDS} if error.status == 429 else None
         return JSONResponse({"detail": error.message, **error.extra}, status_code=error.status, headers=headers)
 
-    _add_page_routes(app, templates, settings)
+    _add_page_routes(app, settings)
     _add_lesson_routes(app, lesson_store)
     _add_puzzle_routes(app, puzzle_store)
     _add_endgame_routes(app, endgame_store, settings)
@@ -1172,14 +1170,16 @@ def create_app(*, db_path: PathSetting = None, clock: Callable[[], float] = time
     return app
 
 
-def _add_page_routes(app: FastAPI, templates: Jinja2Templates, settings: gameplay_module.Gameplay) -> None:
-    client_gameplay = settings.client_json()
+def _add_page_routes(app: FastAPI, settings: gameplay_module.Gameplay) -> None:
     version = resolve_version()  # read once: the short commit this build runs (footer)
     app.state.version = version
+    # The app shell, with gameplay.yaml's page settings (static/js/gameplay.js reads them) and the
+    # version, rendered once. On Vercel the CDN serves the same HTML (justchess/shell.py, issue #7).
+    html = shell.render(settings, version)
 
-    def page(request: Request):
-        """The app shell, with gameplay.yaml's page settings (static/js/gameplay.js reads them) and the version."""
-        return templates.TemplateResponse(request, "index.html", {"gameplay": client_gameplay, "version": version})
+    def page(_request: Request):
+        """The app shell."""
+        return HTMLResponse(html)
 
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request):

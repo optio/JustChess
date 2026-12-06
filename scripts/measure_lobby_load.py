@@ -4,11 +4,12 @@ Usage: uv run python scripts/measure_lobby_load.py [URL] [--runs N]
 
 Each run opens the page in a fresh browser context (empty cache), waits for
 the lobby's "Start a game" button, then opens it once more in the same context
-(warm cache). It prints the time to the button and the slowest requests, read
+(warm cache). For a protected Preview set VERCEL_AUTOMATION_BYPASS_SECRET.
+It prints the time to the button and the slowest requests, read
 from the page's own Navigation and Resource Timing entries.
 """
 import argparse
-import json
+import os
 import re
 import shutil
 import subprocess
@@ -27,13 +28,20 @@ REPORT = """(() => {
   const res = performance.getEntriesByType('resource').map(r => ({
     url: r.name.replace(location.origin, ''), start: Math.round(r.startTime),
     end: Math.round(r.responseEnd), cached: r.transferSize === 0 }));
-  return { ttfb: Math.round(nav.responseStart), dcl: Math.round(nav.domContentLoadedEventEnd),
+  return { nav: ['redirectEnd','fetchStart','connectEnd','requestStart','responseStart','responseEnd','domInteractive']
+             .map(k => k + '=' + Math.round(nav[k])).join(' '), ttfb: Math.round(nav.responseStart), dcl: Math.round(nav.domContentLoadedEventEnd),
            load: Math.round(nav.loadEventEnd), res };
 })()"""
 
 
 def run(cdp, url, label, page=None):
-    page = page or Page(cdp, label)
+    if page is None:
+        page = Page(cdp, label)
+        bypass = os.environ.get("VERCEL_AUTOMATION_BYPASS_SECRET")
+        if bypass:  # a protected Preview: send Vercel's bypass header (never printed)
+            cdp.call("Network.enable", session=page.session)
+            cdp.call("Network.setExtraHTTPHeaders", {"headers": {"x-vercel-protection-bypass": bypass}},
+                     session=page.session)
     t0 = time.monotonic()
     page.go(url)
     page.wait(READY, timeout=60, what="the lobby")
@@ -43,8 +51,10 @@ def run(cdp, url, label, page=None):
     res = report["res"]
     print(f"{label}: lobby={ready:.0f}ms ttfb={report['ttfb']} dcl={report['dcl']} load={report['load']} "
           f"requests={len(res)} from-cache={sum(r['cached'] for r in res)}")
-    for r in sorted(res, key=lambda r: -r["end"])[:6]:
-        print(f"    {r['start']:5d}-{r['end']:5d}ms {r['url']}")
+    print("  page:", report["nav"])
+    print("  longest requests:")
+    for r in sorted(res, key=lambda r: r["start"] - r["end"])[:8]:
+        print(f"    {r['start']:5d}-{r['end']:5d}ms ({r['end'] - r['start']:4d}ms) {r['url']}")
     return page
 
 

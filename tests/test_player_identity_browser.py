@@ -2,6 +2,9 @@
 from tests.test_game_screen import STATUS, Cdp, Page, browser, live_server  # noqa: F401
 from tests.test_u1_polish_browser import _start_room, _two_players, _play
 
+# Issue #7: the lobby shows before the player check answers; the footer's buttons are enabled once it has.
+LOBBY_AND_PLAYER = ("!!document.querySelector('[data-testid=start-game]') && !document.querySelector('[data-testid=player-regenerate]').disabled")
+
 
 def _nickname(page, value):
     import json
@@ -101,7 +104,7 @@ def test_compact_footer_responsive_help_and_clipboard_fallback(live_server, brow
     for width in (320, 375, 1280):
         page = Page(browser, f"compact footer {width}", viewport=(width, 844 if width < 1000 else 900, width < 1000))
         page.go(live_server + "/")
-        page.wait("!!document.querySelector('[data-testid=start-game]')", what="ready lobby")
+        page.wait(LOBBY_AND_PLAYER, what="ready lobby")
         page.js("document.querySelector('[data-testid=player-footer]').scrollIntoView({block:'center'})")
         layout = page.js("""(() => { const f = document.querySelector('[data-testid=player-footer]');
           const r = f.getBoundingClientRect(); const targets = [...f.querySelectorAll('button,input')].filter(e => !e.closest('[hidden]')).map(e => ({id:e.dataset.testid,w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height}));
@@ -145,7 +148,7 @@ def test_compact_footer_responsive_help_and_clipboard_fallback(live_server, brow
 def test_nickname_display_edit_draft_pending_and_validation(live_server, browser):
     page = Page(browser, "nickname editor")
     page.go(live_server + "/")
-    page.wait("!!document.querySelector('[data-testid=start-game]')", what="lobby")
+    page.wait(LOBBY_AND_PLAYER, what="lobby")
     assert not page.js("document.querySelector('[data-testid=player-editor]').hidden")
     # A first nickname: the diskette save control appears only once the draft has a character.
     assert page.js("document.querySelector('[data-testid=player-save]').hidden")
@@ -196,7 +199,7 @@ def test_regeneration_dialog_cancel_focus_pending_failure_and_success(live_serve
     from tests.test_u1_polish_browser import _key, _tap
     page = Page(browser, "regeneration modal")
     page.go(live_server + "/")
-    page.wait("!!document.querySelector('[data-testid=start-game]')", what="lobby")
+    page.wait(LOBBY_AND_PLAYER, what="lobby")
     old = page.js("document.querySelector('[data-testid=player-link]').href")
     page.js("""(() => { window.__regenerateCalls=0; const original=window.fetch.bind(window);
       window.fetch=(url,init) => { if (url === '/api/player/regenerate') window.__regenerateCalls++; return original(url,init);}; return true; })()""")
