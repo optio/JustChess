@@ -1,17 +1,12 @@
 # JustChess — Handover and Remaining Work
 
-Last updated: 2026-11-26. Keep this file limited to outstanding work; remove completed to-dos.
+Last updated: 2026-12-06. Keep this file limited to outstanding work; remove completed to-dos.
 
 ## Current checkpoint
 
-**Saved positions (intent `261126-saved-positions`, express, 2026-11-26).** Players save a position from any playing game and train from it under Training → Saved: watch the computer play both sides (pause, step, best line, take over a side), play it against the computer (reset to the saved position, takeback floor), or play a friend.
-- **Code:**
-  - Server: `justchess/saved.py`, runtime tables `saved_positions` and `room_origins` in `justchess/db.py` (no schema version change), `games.seed_moves` / `reset_to` / takeback `floor`, engine `line=True` / `Ticket.line()`, and the routes in `justchess/api.py` (`_add_saved_routes`).
-  - Client: `static/js/training/saved.js`, the saved row in `screens/game.js`, `view-model.js` `savedOf`, and the watch loop in `app.js` (`WATCH_DELAY_MS` 3 s, below the 30 computer-move calls a minute limit).
-- **Tests:** `tests/core/test_saved_positions_api.py`, `tests/js/saved.test.mjs`, `tests/test_saved_positions_browser.py`.
-- **Watch rooms:** a watch room is a friend room with the computer standing in for seat B, plus `room_origins.autoplay`. The computer plays seat A's side only on an explicit `computer-move` from the viewer's page.
-- **Status:** see README "Saved positions". The work is waiting for Code Generation approval, then Build and Test; nothing is committed yet.
-
+- **The computer takes over from a player who left (GitHub issue #2, intent `261206-computer-replaces-leaver`, express) — done, live.** PR #6 merged as `c491b61` on 2026-12-06; issue #2 closed. "Play the computer instead" appears next to "Claim win (opponent left)"; route `POST /api/rooms/{code}/replace-opponent`, runtime table `room_replacements` (no schema version change). Preview and Production checks 8/8. The production monitor was deliberately left unchanged (owner choice). Details: README "When your opponent left" and the intent's `operation/` folder.
+- **Saved positions (intent `261126-saved-positions`) — done, live** (PR #4, Production checks recorded in `operation/deployment-execution/health-check-report.md`).
+- **Flaky CI test:** `tests/test_player_identity_browser.py::test_nickname_display_edit_draft_pending_and_validation` sometimes times out on GitHub Actions ("waiting for pending save"); a rerun of the failed job passed after PR #4 and after PR #6. Worth fixing.
 Active intent: `261115-compact-player-footer` — **workflow complete (all 7 stages approved, 2026-11-15)**; remaining owner actions are listed below. Owner approved Code Generation for the authorized Vercel extension VFR1–VFR6 (f59f2390, approval recorded as 6aeffd02). Preserve the completed footer. Intent state: `aidlc/spaces/default/intents/261115-compact-player-footer/aidlc-state.md`; implementation and test artifacts are under `construction/code-generation/` and `construction/build-and-test/`.
 
 Latest UI follow-up: while the player profile request is pending, show a separate loading status (now worded “Loading JustChess…”, see below) in the Libre Caslon Display typeface from the main lobby headline and keep the entire player footer hidden. Once initialization finishes, hide the status and show the footer. Implemented in `templates/index.html`, `static/css/app.css`, and `static/js/player-identity.js`; committed and pushed to `main` as `7aa03db` (`Show identity loading before player footer`). This push triggers Vercel Production deployment. No tests were run for this follow-up. The engine status request confirmed Stockfish available, and the temporary Vercel deployment-protection bypass was revoked after the request.
