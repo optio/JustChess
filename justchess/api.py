@@ -1000,6 +1000,49 @@ async def _load_endgames(store: endgames.EndgameStore) -> None:
         logger.exception("Loading the endgame positions failed at startup; they will be retried on the next request")
 
 
+async def _load_content(lesson_store: lessons.LessonStore, puzzle_store: puzzles.PuzzleStore,
+                        endgame_store: endgames.EndgameStore) -> None:
+    """Read the lessons, puzzles and endgames once (each store also loads on first use)."""
+    await _load_lessons(lesson_store)
+    await _load_puzzles(puzzle_store)
+    await _load_endgames(endgame_store)
+
+
+# Paths that never use the engine, so they never wait for it on a cold start:
+# the pages, the service worker, the files, and the lobby's own calls.
+ENGINE_FREE_PREFIXES = ("/static/", "/sw.js", "/api/player/", summaries.PATH, "/api/push/key",
+                        "/api/lessons", "/api/puzzles")
+ENGINE_FREE_PAGES = ("/r/", "/learn")
+
+
+def engine_free(path: str) -> bool:
+    """True when a request to ``path`` can be answered before the engine is ready."""
+    return path == "/" or path.startswith(ENGINE_FREE_PREFIXES) or path.startswith(ENGINE_FREE_PAGES)
+
+
+class EngineGateMiddleware:
+    """Hold engine requests until a background engine start finishes (serverless cold start).
+
+    Outside serverless, ``app.state.engine_ready`` is None and nothing waits.
+    The start never raises (it marks the engine unavailable instead), so a
+    waiting request then gets the usual "unavailable" answer.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] in ("http", "websocket") and not engine_free(scope.get("path", "")):
+            app = scope.get("app")
+            ready = getattr(getattr(app, "state", None), "engine_ready", None)
+            if ready is not None and not ready.done():
+                try:
+                    await asyncio.shield(ready)
+                except Exception:  # noqa: BLE001 - the engine reports its own state
+                    pass
+        await self.app(scope, receive, send)
+
+
 def create_app(*, db_path: PathSetting = None, clock: Callable[[], float] = time.time,
                engine_dir: PathSetting = None, receive_timeout: float = RECEIVE_TIMEOUT,
                origin: str | None = None, cleanup_hooks: Sequence[housekeeping.CleanupHook] = (),
@@ -1050,16 +1093,19 @@ def create_app(*, db_path: PathSetting = None, clock: Callable[[], float] = time
                        move_chooser=move_chooser)
         app.state.services = svc
         app.state.stockfish = None
-        await _load_lessons(lesson_store)
-        await _load_puzzles(puzzle_store)
-        await _load_endgames(endgame_store)
+        app.state.engine_ready = None
         engine_folder = _resolve_path(engine_dir, lambda: DEFAULT_ENGINE_DIR)
         if svc.serverless:
-            # A cold start must finish preparation before accepting engine requests.
+            # A cold start answers the page, its files and the lobby's calls first:
+            # the engine and the training content get ready in the background.
+            # Requests that may use the engine wait for it (EngineGateMiddleware).
             # Vercel may suspend between requests; no autonomous housekeeping loop.
-            await _prepare_engine(app, engine_folder, chess_engine)
-            tasks = []
+            engine_task = asyncio.create_task(_prepare_engine(app, engine_folder, chess_engine))
+            app.state.engine_ready = engine_task
+            tasks = [engine_task,
+                     asyncio.create_task(_load_content(lesson_store, puzzle_store, endgame_store))]
         else:
+            await _load_content(lesson_store, puzzle_store, endgame_store)
             tasks = [asyncio.create_task(_prepare_engine(app, engine_folder, chess_engine)),
                      asyncio.create_task(housekeeping.run_forever(
                          db, clock, (notifications.delete_room_data, *cleanup_hooks),
@@ -1102,6 +1148,7 @@ def create_app(*, db_path: PathSetting = None, clock: Callable[[], float] = time
     app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_BODY_BYTES,
                        overrides={summaries.PATH: summaries.MAX_BODY_BYTES})
     app.add_middleware(OriginGuardMiddleware, configured_origin=origin or os.environ.get("JUSTCHESS_ORIGIN"))
+    app.add_middleware(EngineGateMiddleware)
     app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
     templates = Jinja2Templates(directory=str(ROOT / "templates"))
 

@@ -27,3 +27,10 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+# Vercel keeps StaticFiles mounts in the function when the app has top-level
+# middleware. Ours (origin guard, body limit, engine gate) only act on requests
+# that write or use the engine, never on a GET of a file, so /static/** is
+# served from the CDN instead: a cold start no longer delays the page's files.
+[tool.vercel.fastapi.static]
+cdn = true
