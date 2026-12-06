@@ -14,7 +14,7 @@
  * Endgames) brings its own ``load(context) -> Promise<{rows, solved, total, note?}>``.
  */
 
-export const TAB_IDS = Object.freeze(["openings", "traps", "endgames", "tactics", "defence"]);
+export const TAB_IDS = Object.freeze(["openings", "traps", "endgames", "tactics", "defence", "saved"]);
 
 export const DEFAULT_TABS = Object.freeze([
   Object.freeze({ id: "openings", label: "Openings", order: 10 }),

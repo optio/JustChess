@@ -30,3 +30,7 @@ A moderation dependency/service choice is unresolved. Keep nickname normalizatio
 
 No backend dependency change is indicated for this presentation-only task.
 
+## Saved-positions dependencies (2026-11-26)
+
+api.py → players (ownership), games (replay, seeding), rooms (computer and friend rooms), engine (replies), endgames (stateless play pattern), db (runtime schema). Client: hub.js → hub-tabs.js registry; endgame.js → board.js and endgame-state.js. No new third-party dependency is indicated.
+

@@ -188,7 +188,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 import stockfish_install
-from justchess import DomainError, analysis, computer, endgames, games, housekeeping, lessons, notifications, players, puzzles, ratelimit, rooms, summaries
+from justchess import DomainError, analysis, computer, endgames, games, housekeeping, lessons, notifications, players, puzzles, ratelimit, rooms, saved, summaries
 from justchess.coordination import Coordination, AddressBook
 from justchess import outbox, work
 from justchess import engine as engine_module
@@ -361,6 +361,33 @@ class EndgamePlayRequest(BaseModel):
     moves: object = None
 
 
+class SavePositionRequest(BaseModel):
+    """Saved positions (FR1): the room and the seat token of the player saving its position."""
+
+    code: str = Field(min_length=1, max_length=16)
+    token: str = Field(min_length=1, max_length=64)
+
+
+class RenamePositionRequest(BaseModel):
+    """FR3.3: the new name (checked by ``saved.clean_name``)."""
+
+    name: str = Field(max_length=200)
+
+
+class StartPositionRequest(BaseModel):
+    """FR4.1, FR5.1, FR6.1, FR7.1: how to play the position, the computer level and seat A's colour."""
+
+    kind: str = Field(min_length=1, max_length=16)
+    level: str | None = Field(default=None, max_length=16)
+    colour: str = Field(default="random", max_length=8)
+
+
+class TakeOverSideRequest(SeatRequest):
+    """FR7.3: the colour seat A takes over from the computer."""
+
+    colour: str = Field(min_length=1, max_length=8)
+
+
 class SubscribeRequest(SeatRequest):
     """U5 subscribe body: the seat token and the browser's PushSubscription.toJSON() fields.
 
@@ -402,6 +429,7 @@ class Services:
         self.create_limiter = ratelimit.RateLimiter(limit=settings.create_per_minute)
         self.hint_limiter = ratelimit.RateLimiter(limit=settings.hint_per_minute)
         self.computer_move_limiter = ratelimit.RateLimiter(limit=settings.computer_move_per_minute)
+        self.line_limiter = ratelimit.RateLimiter(limit=settings.computer_move_per_minute)  # saved positions: best line
         self.endgame_limiter = ratelimit.RateLimiter(limit=settings.endgames.play_per_minute)  # P2 U6
         self.colour_chooser = colour_chooser
         self.move_chooser = move_chooser if move_chooser is not None else random.SystemRandom()
@@ -481,10 +509,12 @@ class Services:
                                               for slot, seat in seats.items() if not seat.is_computer})
         cache: dict[str | None, dict] = {}
         nicknames = players.names(conn, code)
+        origin = saved.origin_view(conn, code, room)  # saved positions: the game started from one, or None
 
         def snapshot_for(slot: str | None) -> dict:
             if slot not in cache:
                 cache[slot] = view.snapshot(room_view, slot)
+                cache[slot]["origin"] = origin
                 for key, seat_view in cache[slot]["seats"].items():
                     seat_view["nickname"] = nicknames.get(key, "")
             return cache[slot]
@@ -593,14 +623,14 @@ class Services:
 
     # P2 U4: the computer's reply (BR5.1-BR5.6) ------------------------------------
 
-    async def request_reply(self, code: str, respect_backoff: bool = False) -> ReplyAsk:
+    async def request_reply(self, code: str, respect_backoff: bool = False, explicit: bool = False) -> ReplyAsk:
         """Vercel finishes bounded engine work within the invoking request.
 
         The lease survives instance interruption; another request can retry after
         expiry. apply_reply revalidates game/version under the SQL room lock.
         """
         if not self.serverless:
-            return self.ask_reply(code, respect_backoff)
+            return self.ask_reply(code, respect_backoff, explicit)
         with self.db.transaction() as conn:
             self.db.lock_room(conn, code)
             room = rooms.get_room(conn, code)
@@ -608,7 +638,7 @@ class Services:
             if room.mode != rooms.MODE_COMPUTER or game.status != games.PLAYING:
                 return ReplyAsk()
             board = games.replay_board(games.load_moves(conn, game.game_id))
-            if game.slot_of(board.turn) != "B" or not self.engine.available:
+            if game.slot_of(board.turn) not in saved.computer_slots(conn, code, room, explicit) or not self.engine.available:
                 return ReplyAsk()
             key = f"engine:{code}:{game.game_id}:{game.version}"
             owner = work.claim(conn, key, self.clock(), 60)
@@ -642,7 +672,7 @@ class Services:
                 else:
                     work.release(conn, key, owner)
 
-    def ask_reply(self, code: str, respect_backoff: bool = False) -> ReplyAsk:
+    def ask_reply(self, code: str, respect_backoff: bool = False, explicit: bool = False) -> ReplyAsk:
         """BR5.1/BR5.4: enqueue the computer's reply when it is due; never raises.
 
         Called after the commit, with no lock held. Due means: a computer room,
@@ -657,10 +687,11 @@ class Services:
                     return ReplyAsk()
                 game = games.current_game(conn, code)
                 board = games.replay_board(games.load_moves(conn, game.game_id))
+                playing_slots = saved.computer_slots(conn, code, room, explicit)
         except (DomainError, sqlite3.Error):
             logger.exception("Could not read room %s to ask for the computer's reply", code)
             return ReplyAsk()
-        if game.status != games.PLAYING or game.slot_of(board.turn) != "B":
+        if game.status != games.PLAYING or game.slot_of(board.turn) not in playing_slots:
             return ReplyAsk()
         if self.coordinator.reply_for(code, game.game_id) is not None or not self.engine.available:
             return ReplyAsk()
@@ -738,10 +769,12 @@ class Services:
         if game.game_id != flight.game_id or game.version != flight.version or game.status != games.PLAYING:
             return False
         board = games.replay_board(games.load_moves(conn, game.game_id))
-        if game.slot_of(board.turn) != "B" or move not in board.legal_moves:
+        slot = game.slot_of(board.turn)  # seat B, or seat A too in a watch room (saved positions, FR7.1)
+        if slot not in saved.computer_slots(conn, code, rooms.get_room(conn, code), explicit=True) \
+                or move not in board.legal_moves:
             return False
         move = computer.maybe_randomise(board, move, flight.random_move_chance, self.move_chooser)
-        game = games.apply_move(conn, game, "B", move.uci(), game.version, now, computer=True)
+        game = games.apply_move(conn, game, slot, move.uci(), game.version, now, computer=True)
         _finish_score(conn, code, game)
         rooms.touch_room(conn, code, now)
         return True
@@ -1077,6 +1110,7 @@ def create_app(*, db_path: PathSetting = None, clock: Callable[[], float] = time
     _add_endgame_routes(app, endgame_store, settings)
     _add_room_routes(app)
     _add_player_routes(app)
+    _add_saved_routes(app)
     _add_join_request_routes(app)
     _add_game_routes(app)
     _add_push_routes(app)
@@ -1405,6 +1439,148 @@ def _add_player_routes(app: FastAPI) -> None:
             for seat in answer["seats"]:
                 await svc.hub.broadcast(seat["code"])
         return JSONResponse(answer, headers={"Cache-Control": "no-store"})
+
+
+def _add_saved_routes(app: FastAPI) -> None:
+    """Saved positions: save, list, rename, delete and start (FR1-FR7); every call needs X-Player-Token."""
+
+    def player_token(request: Request) -> str | None:
+        return request.headers.get("X-Player-Token")
+
+    def no_store(body: object, status_code: int = 200) -> JSONResponse:
+        return JSONResponse(body, status_code=status_code, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/positions")
+    async def save_position(request: Request, body: SavePositionRequest):
+        """FR1: save the current position of the seat's playing game."""
+        svc = services(request)
+        _limit(svc, svc.player_limiter, request)
+        code, token = rooms.normalize_code(body.code), player_token(request)
+        position = await svc.mutate(None, lambda conn, now: saved.save(conn, token, code, body.token, now))
+        return no_store(position, 201)
+
+    @app.get("/api/positions")
+    async def list_positions(request: Request):
+        """FR3.1: the player's saved positions, newest first."""
+        svc = services(request)
+        _limit(svc, svc.player_limiter, request)
+        token = player_token(request)
+        try:
+            with svc.db.read() as conn:
+                return no_store({"positions": saved.list_for(conn, token), "perGameLimit": saved.PER_GAME_LIMIT})
+        except sqlite3.Error:
+            logger.exception("Database error listing saved positions")
+            raise HTTPException(500, SERVER_ERROR) from None
+
+    @app.patch("/api/positions/{position_id}")
+    async def rename_position(request: Request, position_id: str, body: RenamePositionRequest):
+        """FR3.3."""
+        svc = services(request)
+        _limit(svc, svc.player_limiter, request)
+        token = player_token(request)
+        return no_store(await svc.mutate(None, lambda conn, now: saved.rename(conn, token, position_id, body.name)))
+
+    @app.delete("/api/positions/{position_id}")
+    async def delete_position(request: Request, position_id: str):
+        """FR3.4."""
+        svc = services(request)
+        _limit(svc, svc.player_limiter, request)
+        token = player_token(request)
+        await svc.mutate(None, lambda conn, now: saved.delete(conn, token, position_id))
+        return no_store({"deleted": position_id})
+
+    @app.post("/api/positions/{position_id}/start")
+    async def start_position(request: Request, position_id: str, body: StartPositionRequest):
+        """FR4.1, FR5.1, FR6.1, FR7.1: a new room whose game starts at the position; seat A is the caller."""
+        svc = services(request)
+        _limit(svc, svc.create_limiter, request)
+        if body.kind != "friend" and not svc.engine.available:
+            raise DomainError(503, svc.engine.reason or ENGINE_DOWN)
+        colour = _valid_colour(body.colour, allow_none=False)
+        chosen = svc.colour_chooser(games.COLOURS) if colour == "random" else colour
+        token = player_token(request)
+        code, seat_token = await svc.mutate(
+            None, lambda conn, now: saved.start(conn, token, position_id, body.kind, body.level, chosen, now))
+        logger.info("Started room %s from a saved position (%s)", code, body.kind)
+        asked = await svc.request_reply(code) if body.kind == "computer" else ReplyAsk()
+        snapshot = _snapshot_with(svc, code, "A", asked.message)
+        return no_store({"code": code, "token": seat_token, "slot": "A", "colour": chosen,
+                         "computer": snapshot.get("computer")}, 201)
+
+    @app.post("/api/rooms/{code}/reset-position")
+    async def reset_position(request: Request, code: str, body: VersionedSeatRequest):
+        """FR5.2, FR7.5: back to the saved position (computer, pass-along and watch rooms)."""
+        code = rooms.normalize_code(code)
+        svc = services(request)
+
+        def action(conn: sqlite3.Connection, now: float) -> str:
+            seat = rooms.authorize_seat(conn, code, body.token)
+            game = games.current_game(conn, code)
+            if svc.coordinator.reply_for(code, game.game_id) is not None:
+                raise DomainError(409, games.WAIT_FOR_COMPUTER)
+            saved.reset_room(conn, code, body.version)
+            _after_action(conn, code, seat.slot, now)
+            return seat.slot
+
+        slot = await svc.mutate(code, action, viewer_token=body.token)
+        asked = await svc.request_reply(code)
+        await svc.hub.broadcast(code)
+        return _snapshot_with(svc, code, slot, asked.message)
+
+    @app.post("/api/rooms/{code}/take-over-side")
+    async def take_over_side(request: Request, code: str, body: TakeOverSideRequest):
+        """FR7.3: seat A plays ``colour`` from now on against the computer."""
+        code = rooms.normalize_code(code)
+        svc = services(request)
+        colour = _valid_colour(body.colour, allow_none=False)
+
+        def action(conn: sqlite3.Connection, now: float) -> str:
+            seat = rooms.authorize_seat(conn, code, body.token)
+            saved.take_over_side(conn, code, seat, colour)
+            _after_action(conn, code, seat.slot, now)
+            return seat.slot
+
+        slot = await svc.mutate(code, action, viewer_token=body.token)
+        asked = await svc.request_reply(code)
+        await svc.hub.broadcast(code)
+        return _snapshot_with(svc, code, slot, asked.message)
+
+    @app.post("/api/rooms/{code}/best-line")
+    async def best_line(request: Request, code: str, body: SeatRequest):
+        """FR7.2: the computer's expected next moves (SAN, at most 5) for the current position; changes nothing."""
+        code = rooms.normalize_code(code)
+        svc = services(request)
+        _limit(svc, svc.line_limiter, request)
+        try:
+            with svc.db.read() as conn:
+                rooms.authorize_seat(conn, code, body.token)
+                if saved.origin_of(conn, code) is None:
+                    raise DomainError(409, saved.NO_ORIGIN)
+                game = games.current_game(conn, code)
+                games.require_playing(game)
+                board = games.replay_board(games.load_moves(conn, game.game_id))
+        except sqlite3.Error:
+            logger.exception("Database error in room %s", code)
+            raise HTTPException(500, SERVER_ERROR) from None
+        if not svc.engine.available:
+            raise DomainError(503, svc.engine.reason or ENGINE_DOWN)
+        if svc.engine.queued_count() >= svc.gameplay.hint_queue_limit:
+            raise DomainError(503, engine_module.BUSY)  # NFR3: live games keep their place
+        try:
+            ticket = svc.engine.submit(board, *computer.hint_settings(svc.gameplay), line=True)
+        except (engine_module.EngineBusy, engine_module.EngineUnavailable) as refused:
+            raise DomainError(503, refused.reason) from None
+        try:
+            move = await _await_hint(request, ticket)
+        except engine_module.EngineFailure as failure:
+            raise DomainError(503, failure.reason) from None
+        line, sans, probe = ticket.line() or [move], [], board.copy(stack=False)
+        for step in line[:5]:
+            if step not in probe.legal_moves:
+                break
+            sans.append(probe.san(step))
+            probe.push(step)
+        return {"line": sans, "version": game.version}
 
 
 def _add_room_routes(app: FastAPI) -> None:
@@ -1828,16 +2004,19 @@ def _add_game_routes(app: FastAPI) -> None:
                 colour = _valid_colour(body.colour, allow_none=True)
                 # A stand-in's games never count toward the friends' room score.
                 games.start_computer_rematch(conn, game, now, colour, counted=not rooms.is_stand_in(conn, code))
+                saved.seed_new_game(conn, code, now)
                 _after_action(conn, code, seat.slot, now)
                 return seat.slot, True, None
             if room.mode == rooms.MODE_PASS_ALONG and seat.slot == "A":
                 games.start_pass_along_rematch(conn, game, now)
+                saved.seed_new_game(conn, code, now)
                 rooms.clear_rematch(conn, code)
                 _after_action(conn, code, seat.slot, now)
                 return seat.slot, True, None
             outcome = rooms.request_rematch(conn, room, seat.slot, game.status == games.FINISHED, now)
             if outcome == "start":
                 games.start_rematch(conn, game, now)
+                saved.seed_new_game(conn, code, now)
             elif outcome == "recorded":
                 games.bump_version(conn, game)
             changed = outcome != "unchanged"
@@ -1866,7 +2045,7 @@ def _add_computer_routes(app: FastAPI, run_and_broadcast: Callable[..., Awaitabl
         except sqlite3.Error:
             logger.exception("Database error in room %s", code)
             raise HTTPException(500, SERVER_ERROR) from None
-        asked = await svc.request_reply(code, respect_backoff=True)
+        asked = await svc.request_reply(code, respect_backoff=True, explicit=True)
         if asked.asked:
             await svc.hub.broadcast(code)
         return _snapshot_with(svc, code, "A", asked.message)
@@ -1886,7 +2065,8 @@ def _add_computer_routes(app: FastAPI, run_and_broadcast: Callable[..., Awaitabl
                 raise DomainError(409, games.STALE_VERSION)
             if svc.coordinator.reply_for(code, game.game_id) is not None:
                 raise DomainError(409, games.WAIT_FOR_COMPUTER)  # BR5.3
-            games.takeback(conn, game, now, True, version=body.version, player_slot=seat.slot)
+            games.takeback(conn, game, now, True, version=body.version, player_slot=seat.slot,
+                           floor=saved.floor_of(conn, code))
             _after_action(conn, code, seat.slot, now)
             return seat.slot
 

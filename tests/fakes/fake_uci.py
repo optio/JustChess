@@ -64,6 +64,26 @@ class FakeEngine:
         moves = sorted(move.uci() for move in self.board.legal_moves)
         return moves[0] if moves else "(none)"
 
+    def principal_variation(self, first: str, length: int = 4) -> list[str]:
+        """The answer followed by each side's first legal move in UCI order (empty for an illegal answer)."""
+        board = self.board.copy()
+        line: list[str] = []
+        uci = first
+        while len(line) < length:
+            try:
+                move = chess.Move.from_uci(uci)
+            except ValueError:
+                break
+            if move not in board.legal_moves:
+                break
+            line.append(uci)
+            board.push(move)
+            moves = sorted(m.uci() for m in board.legal_moves)
+            if not moves:
+                break
+            uci = moves[0]
+        return line
+
     def position(self, tokens: list[str]) -> None:
         if tokens[:1] == ["startpos"]:
             board, rest = chess.Board(), tokens[1:]
@@ -86,6 +106,7 @@ class FakeEngine:
         if self.args.hang:
             return
         answer = self.best_move()
+        line = self.principal_variation(answer)
         stopped = threading.Event()
         self.pending = stopped
 
@@ -93,6 +114,8 @@ class FakeEngine:
             stopped.wait(self.args.delay)
             if self.pending is stopped:
                 self.pending = None
+            if line:  # saved positions' best line reads it; ignored by plain play
+                self.say(f"info depth 1 score cp 0 pv {' '.join(line)}")
             self.log(f"bestmove {answer}")
             self.say(f"bestmove {answer}")
 

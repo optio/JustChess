@@ -37,3 +37,10 @@ createPlayerIdentity calls POST /api/player/create, /profile, /restore, /seats, 
 
 The recovery URL is origin/#player=<43-character token>, distinct from public room invitations and old one-use seat transfer links. Existing footer anchor and copy button address the same private recovery URL. Their presentation can consolidate without changing its semantics. Server implementation/status codes were outside this focused scan.
 
+## Saved-positions focus (2026-11-26)
+
+- Player routes: `POST /api/player/{create|restore|profile|nickname|regenerate|seats}`, rate-limited, `X-Player-Token` header; an invalid session is 403.
+- Computer room: `POST /api/rooms` with `{kind: "computer", level, colour}`; level must be in `computer.LEVELS` (beginner, casual, club, strong, maximum); 503 when the engine is unavailable. Game 1 starts already playing from the standard position.
+- Endgames: `GET /api/endgames`, `GET /api/endgames/{id}` (fen, side, legalMoves, check, goal, hint), `POST /api/endgames/{id}/play` with `{moves}`; 503 when the engine is busy or down, 409 when the client left.
+- No route stores or lists player positions yet.
+

@@ -1,8 +1,16 @@
 # JustChess — Handover and Remaining Work
 
-Last updated: 2026-11-15. Keep this file limited to outstanding work; remove completed to-dos.
+Last updated: 2026-11-26. Keep this file limited to outstanding work; remove completed to-dos.
 
 ## Current checkpoint
+
+**Saved positions (intent `261126-saved-positions`, express, 2026-11-26).** Players save a position from any playing game and train from it under Training → Saved: watch the computer play both sides (pause, step, best line, take over a side), play it against the computer (reset to the saved position, takeback floor), or play a friend.
+- **Code:**
+  - Server: `justchess/saved.py`, runtime tables `saved_positions` and `room_origins` in `justchess/db.py` (no schema version change), `games.seed_moves` / `reset_to` / takeback `floor`, engine `line=True` / `Ticket.line()`, and the routes in `justchess/api.py` (`_add_saved_routes`).
+  - Client: `static/js/training/saved.js`, the saved row in `screens/game.js`, `view-model.js` `savedOf`, and the watch loop in `app.js` (`WATCH_DELAY_MS` 3 s, below the 30 computer-move calls a minute limit).
+- **Tests:** `tests/core/test_saved_positions_api.py`, `tests/js/saved.test.mjs`, `tests/test_saved_positions_browser.py`.
+- **Watch rooms:** a watch room is a friend room with the computer standing in for seat B, plus `room_origins.autoplay`. The computer plays seat A's side only on an explicit `computer-move` from the viewer's page.
+- **Status:** see README "Saved positions". The work is waiting for Code Generation approval, then Build and Test; nothing is committed yet.
 
 Active intent: `261115-compact-player-footer` — **workflow complete (all 7 stages approved, 2026-11-15)**; remaining owner actions are listed below. Owner approved Code Generation for the authorized Vercel extension VFR1–VFR6 (f59f2390, approval recorded as 6aeffd02). Preserve the completed footer. Intent state: `aidlc/spaces/default/intents/261115-compact-player-footer/aidlc-state.md`; implementation and test artifacts are under `construction/code-generation/` and `construction/build-and-test/`.
 

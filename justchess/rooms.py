@@ -910,5 +910,6 @@ def list_idle_rooms(conn: sqlite3.Connection, cutoff: float) -> list[str]:
 def delete_room(conn: sqlite3.Connection, code: str) -> None:
     """Delete the room and its seats. Games data must be deleted first by Games."""
     conn.execute("DELETE FROM room_stand_ins WHERE room_code = ?", (code,))
+    conn.execute("DELETE FROM room_origins WHERE room_code = ?", (code,))
     conn.execute("DELETE FROM seats WHERE room_code = ?", (code,))
     conn.execute("DELETE FROM rooms WHERE code = ?", (code,))

@@ -14,3 +14,7 @@ Current persistence supports SQLite and optional PostgreSQL selected by nonempty
 
 Account-free identity is now implemented: the shared footer sets a nickname and exposes a durable private recovery link. Recovery restores nickname and game seats across devices; link regeneration changes recovery without ending existing sessions. This intent improves footer density and clarity, adds explicit saved/edit nickname states and replaces native confirmation. It does not require a new player API contract.
 
+## Saved-positions focus (2026-11-26)
+
+The next intent lets a player store a position ("situation") for later training, then watch the computer play it, play it against the computer, or play it against a friend, and delete stored positions. Today the only positions a player can train from are authored ones: lessons, puzzles and endgames (files on the server). Nothing a player produces in a game is kept for training. Player-owned server data so far is the profile (nickname, recovery) and seat ownership, keyed by `players.player_id`; see architecture.md "Saved-positions seams".
+

@@ -447,8 +447,10 @@ export function viewModel(snapshot, ctx = {}) {
   const computerRoom = snapshot.mode === "computer" && Boolean(snapshot.computer) && typeof snapshot.computer === "object";
   const yourMove = seat && playing && (snapshot.colour === snapshot.turn || passAlong);
   const computerDown = computerRoom && snapshot.computer.state === "unavailable"; // BR5.5: no moves while it can't answer
-  const interactive = yourMove && context.connection === "open" && !computerDown;
-  const status = (passAlong && passAlongStatus(snapshot, context))
+  const saved = savedOf(snapshot, seat, context);
+  const interactive = yourMove && context.connection === "open" && !computerDown && !saved.watch; // watching: take over first
+  const status = (saved.watch && watchStatus(snapshot, saved.watch))
+    || (passAlong && passAlongStatus(snapshot, context))
     || (computerRoom && computerStatus(snapshot, context, yourMove))
     || statusOf(snapshot, context, seat, yourMove);
   return {
@@ -474,6 +476,42 @@ export function viewModel(snapshot, ctx = {}) {
     joinRequest: joinRequestOf(snapshot, seat),
     takeover: takeoverOf(snapshot, seat, context),
     computer: computerRoom ? computerViewOf(snapshot, seat, context) : null,
+    saved,
+  };
+}
+
+/**
+ * Saved positions (2026-11-26): what the game screen shows about them.
+ *
+ *   canSave    a seated player in a playing game may save the position (FR1.1)
+ *   origin     "From saved: <name>" when the game started from a saved position (FR5.3, FR6.2)
+ *   canReset   "Back to the saved position" is offered: a seat, playing, moves since it, not online (FR5.2)
+ *   watch      while the computer plays both sides for this seat: { paused, line, turn } (FR7.1-FR7.3), else null
+ *
+ * ctx.watchPaused and ctx.bestLine come from the page (app.js).
+ */
+export function savedOf(snapshot, seat, ctx = {}) {
+  const origin = snapshot && snapshot.origin && typeof snapshot.origin === "object" ? snapshot.origin : null;
+  const playing = snapshot.status === "playing";
+  const plies = plyCount(snapshot.moveList);
+  return {
+    canSave: Boolean(seat) && playing,
+    origin: origin ? `From saved: ${origin.name}` : null,
+    canReset: Boolean(origin && seat && playing && origin.canReset && plies > origin.plies),
+    watch: origin && origin.autoplay && seat && playing
+      ? { paused: Boolean(ctx.watchPaused), line: Array.isArray(ctx.bestLine) ? ctx.bestLine : null, turn: snapshot.turn }
+      : null,
+  };
+}
+
+function watchStatus(snapshot, watch) {
+  const played = lastSan(snapshot.moveList);
+  const turn = `${colourName(snapshot.turn)} to move`;
+  return {
+    text: watch.paused ? "Paused: the computer plays both sides" : "The computer plays both sides",
+    sub: played ? `${played}. ${turn}.` : `${turn}.`,
+    tone: "surface",
+    dot: watch.paused ? null : "hourglass",
   };
 }
 

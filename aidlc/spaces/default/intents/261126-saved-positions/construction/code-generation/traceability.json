@@ -1,0 +1,175 @@
+{
+  "stage": "code-generation",
+  "upstream_ids": [
+    "FR1.1",
+    "FR1.2",
+    "FR1.3",
+    "FR1.4",
+    "FR2.1",
+    "FR2.2",
+    "FR3.1",
+    "FR3.2",
+    "FR3.3",
+    "FR3.4",
+    "FR4.1",
+    "FR5.1",
+    "FR5.2",
+    "FR5.3",
+    "FR5.4",
+    "FR6.1",
+    "FR6.2",
+    "FR7.1",
+    "FR7.2",
+    "FR7.3",
+    "FR7.4",
+    "FR7.5",
+    "NFR1",
+    "NFR2",
+    "NFR3",
+    "NFR4",
+    "NFR5",
+    "NFR6"
+  ],
+  "coverage": [
+    {
+      "id": "FR1.1",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR1.2",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR1.3",
+      "status": "OK",
+      "target": "static/js/screens/game.js"
+    },
+    {
+      "id": "FR1.4",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR2.1",
+      "status": "OK",
+      "target": "tests/core/test_saved_positions_api.py"
+    },
+    {
+      "id": "FR2.2",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR3.1",
+      "status": "OK",
+      "target": "static/js/training/saved.js"
+    },
+    {
+      "id": "FR3.2",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR3.3",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR3.4",
+      "status": "OK",
+      "target": "static/js/training/saved.js"
+    },
+    {
+      "id": "FR4.1",
+      "status": "OK",
+      "target": "static/js/training/saved.js"
+    },
+    {
+      "id": "FR5.1",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR5.2",
+      "status": "OK",
+      "target": "justchess/games.py"
+    },
+    {
+      "id": "FR5.3",
+      "status": "OK",
+      "target": "static/js/your-games.js"
+    },
+    {
+      "id": "FR5.4",
+      "status": "OK",
+      "target": "justchess/games.py"
+    },
+    {
+      "id": "FR6.1",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR6.2",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR7.1",
+      "status": "OK",
+      "target": "static/js/app.js"
+    },
+    {
+      "id": "FR7.2",
+      "status": "OK",
+      "target": "justchess/engine.py"
+    },
+    {
+      "id": "FR7.3",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "FR7.4",
+      "status": "OK",
+      "target": "tests/core/test_saved_positions_api.py"
+    },
+    {
+      "id": "FR7.5",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "NFR1",
+      "status": "OK",
+      "target": "justchess/db.py"
+    },
+    {
+      "id": "NFR2",
+      "status": "OK",
+      "target": "justchess/saved.py"
+    },
+    {
+      "id": "NFR3",
+      "status": "OK",
+      "target": "justchess/api.py"
+    },
+    {
+      "id": "NFR4",
+      "status": "OK",
+      "target": "tests/test_saved_positions_browser.py"
+    },
+    {
+      "id": "NFR5",
+      "status": "OK",
+      "target": "tests/test_saved_positions_browser.py"
+    },
+    {
+      "id": "NFR6",
+      "status": "OK",
+      "target": "tests/core/test_saved_positions_api.py"
+    }
+  ]
+}

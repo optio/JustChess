@@ -119,6 +119,12 @@ export function relativeTime(thenMs, nowMs) {
 }
 
 function label(summary) {
+  const base = baseLabel(summary);
+  // 2026-11-26 saved positions: say the game started from one (FR5.3)
+  return typeof summary.origin === "string" && summary.origin ? `${base} · From saved: ${summary.origin}` : base;
+}
+
+function baseLabel(summary) {
   if (summary.kind === "computer") return `Computer, ${LEVEL_NAMES[summary.computerLevel] || "unknown level"}`;
   if (summary.passAlong) return `Pass-along · ${summary.code}`;
   if (summary.opponent !== "joined") return `Waiting for a friend · ${summary.code}`;

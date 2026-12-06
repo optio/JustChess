@@ -198,9 +198,31 @@ The generator writes the file with mode 0600 and refuses any path inside the pro
 
 ## Trainer hub
 
-Press **Train** in the lobby, or open `/learn`. The hub has one tab per group: **Openings**, **Traps**, **Endgames**, **Tactics** and **Defence** (Endgames is registered by the app through `registerTab` in `static/js/training/hub-tabs.js`). The tabs are an ARIA tablist: Left and Right move between them, Home and End jump to the first and last, and the selected tab is remembered on the device. Each tab shows `<done>/<total>`, and each row has a title, a subtitle, a **Done** mark and one button (**Learn** for a lesson, **Solve** for a puzzle theme, **Play** for an endgame position).
+Press **Train** in the lobby, or open `/learn`. The hub has one tab per group: **Openings**, **Traps**, **Endgames**, **Tactics**, **Defence** and **Saved** (Endgames and Saved are registered by the app through `registerTab` in `static/js/training/hub-tabs.js`). The tabs are an ARIA tablist: Left and Right move between them, Home and End jump to the first and last, and the selected tab is remembered on the device. Each tab shows `<done>/<total>`, and each row has a title, a subtitle, a **Done** mark and one button (**Learn** for a lesson, **Solve** for a puzzle theme, **Play** for an endgame position).
 
 Progress is kept per device in the browser (`localStorage`, key `justchess.trainer.v1`): a lesson counts as done when its practice reaches "Line complete" (also when the arrow was shown), and a puzzle when it is solved without **Show solution**. Nothing is sent to the server. When storage is blocked, no progress is shown and everything else works.
+
+## Saved positions
+
+In any game being played (against the computer, pass-along or with a friend online), a seated player can press **Save position** to keep the board for training. The notice links to **Training → Saved** (`/learn/saved`). Saved positions belong to your anonymous player, so they follow you to every device restored with your private player link. You can save up to 20 positions from one game; there is no overall limit.
+
+Each saved position gets a name such as "Move 14, White to move, vs Tomek, 26 Nov". In the Saved tab, every row offers:
+
+- **Watch the computer**: the computer plays both sides at the level you pick, one move every 3 seconds. **Pause** stops it, **Step** plays one move while paused, and the computer's best line (up to 5 moves) is shown for the current position. **Take over White** or **Take over Black** lets you play that side against the computer from there. A friend who opens the game's link takes the computer's side, as in any game where the computer stands in.
+- **Play the computer**: a normal computer game (level and colour of your choice; the colour you had when saving is preselected and marked recommended). It shows in Your games as "From saved: …". **Back to the saved position** (after a confirm) undoes every move since, and takeback stops at the saved position.
+- **Play a friend**: a friend game that starts at the saved position, shared with its link like any friend game. Pass-along works as usual. Back to the saved position is offered in pass-along but not once a friend plays online, so nobody wipes the other player's moves. **Play again** in any of these games starts from the saved position again.
+- **Rename** (1 to 60 characters) and **Delete** (asks first; games already started from it keep going).
+
+How it works: a position is stored as the game's move list from the start, and a game from it is seeded with those moves, so repetition and the 50-move rule still see the whole history. The data lives in two extra tables, `saved_positions` (per player) and `room_origins` (per room started from a position). They are created with `CREATE TABLE IF NOT EXISTS` at start-up on SQLite and PostgreSQL, so existing data is kept and the schema version stays 5.
+
+Routes (all position routes need `X-Player-Token`; another player's position answers 404 "No such saved position"):
+
+- `POST /api/positions` with `{code, token}` saves the seat's position.
+- `GET /api/positions` lists the player's positions.
+- `PATCH /api/positions/{id}` with `{name}` renames one.
+- `DELETE /api/positions/{id}` deletes one.
+- `POST /api/positions/{id}/start` with `{kind: computer|friend|watch, level, colour}` starts a game and answers `{code, token, slot, colour}`.
+- In a room started from a position: `POST /api/rooms/{code}/reset-position` with `{token, version}`, `POST /api/rooms/{code}/take-over-side` with `{token, colour}`, and `POST /api/rooms/{code}/best-line` with `{token}`. The best line uses the hint strength and the engine queue's busy limits.
 
 ## Tactics puzzles
 

@@ -451,6 +451,28 @@ body { padding-bottom: 40px; }
 .computer-no-answer { margin: 0; font-size: var(--fs-14); }
 .computer-no-answer .btn { margin-left: 6px; }
 
+/* --- saved positions (2026-11-26): save, origin label, reset and the watch panel --- */
+.saved-row { display: grid; gap: 8px; }
+.saved-row[hidden],
+.saved-row [hidden] { display: none; }
+.saved-origin { margin: 0; font-size: var(--fs-14); font-weight: 700; }
+.saved-buttons,
+.watch-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.saved-buttons .btn,
+.watch-buttons .btn { min-height: 44px; }
+.saved-notice { margin: 0; font-size: var(--fs-14); }
+.saved-notice[data-tone="error"] { color: var(--oxblood); }
+.saved-notice a { color: inherit; font-weight: 700; }
+.watch-panel {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sheet);
+  background: var(--surface);
+}
+.watch-line { margin: 0; font-size: var(--fs-14); overflow-wrap: anywhere; }
+
 /* --- pass-along and join requests (P2 U3, Screens 5-6) --------------------- */
 .pass-along { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pass-along[hidden],

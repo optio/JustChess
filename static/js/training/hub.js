@@ -196,6 +196,21 @@ export function mountHub(element, {
       if (row.subtitle) text.append(make("span", { className: "hub-row-subtitle" }, row.subtitle));
       const done = make("span", { className: "hub-row-done", "data-testid": `hub-done-${row.id}` }, row.done ? "Done" : "");
       done.hidden = !row.done;
+      if (Array.isArray(row.actions)) { // 2026-11-26 saved positions: several actions per row
+        const group = make("div", { className: "hub-row-actions" });
+        for (const entry of row.actions) {
+          const button = make("button", {
+            className: `btn ${entry.kind === "quiet" ? "btn-quiet" : "btn-secondary"} hub-row-action`, type: "button",
+            "data-testid": `hub-action-${row.id}-${entry.key}`,
+          }, entry.label);
+          button.setAttribute("aria-label", `${entry.label}: ${row.title}`);
+          button.addEventListener("click", () => entry.onAction());
+          group.append(button);
+        }
+        item.classList.add("has-actions");
+        item.append(text, done, group);
+        return item;
+      }
       const action = make("button", { className: "btn btn-secondary hub-row-action", type: "button", "data-testid": `hub-action-${row.id}` },
         row.action);
       action.setAttribute("aria-label", `${row.action} ${row.title}`);
@@ -212,7 +227,8 @@ export function mountHub(element, {
       buttons[i].setAttribute("aria-selected", String(isSelected));
       buttons[i].tabIndex = isSelected ? 0 : -1;
       const result = results.get(tab.id);
-      buttons[i].querySelector(".hub-tab-count").textContent = result && !result.error ? countLabel(result.solved, result.total) : "";
+      buttons[i].querySelector(".hub-tab-count").textContent = result && !result.error
+        ? (result.countText ?? countLabel(result.solved, result.total)) : "";
     });
     const tab = tabs[selected];
     panel.setAttribute("aria-labelledby", buttons[selected].id);
@@ -242,7 +258,9 @@ export function mountHub(element, {
 
   async function load(tab) {
     try {
-      const result = await loaderFor(tab)({ ...context, api, progress, signal: controller.signal, onOpenLesson, onOpenTheme });
+      const result = await loaderFor(tab)({
+        ...context, api, progress, signal: controller.signal, onOpenLesson, onOpenTheme, reload: () => load(tab),
+      });
       if (destroyed || (result && result.aborted)) return;
       results.set(tab.id, result || { rows: [], solved: 0, total: 0 });
     } catch (error) {

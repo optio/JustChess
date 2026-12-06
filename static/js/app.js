@@ -121,6 +121,7 @@ import { mountHub } from "./training/hub.js";
 import { mountPuzzle } from "./training/puzzle.js";
 import { mountEndgame } from "./training/endgame.js";
 import { ENDGAMES_TAB, createEndgamesApi } from "./training/endgame-state.js";
+import { SAVED_TAB } from "./training/saved.js";
 import { registerTab, sharedRegistry } from "./training/hub-tabs.js";
 import { createTrainerProgress } from "./training/trainer-progress.js";
 import { applyToDocument, createSettings } from "./settings.js";
@@ -141,6 +142,7 @@ const HUB_TITLE = "Train — JustChess";
 const TACTICS_TITLE = "Tactics — JustChess";
 const ENDGAMES_TITLE = "Endgames — JustChess";
 const LEARN_PATH = /^\/learn(?:\/([^/]*))?\/?$/;
+const WATCH_DELAY_MS = 3000; // saved positions: one computer move every 3 s while watching (FR7.1; the computer-move limit is 30/min)
 const TACTICS_PATH = /^\/learn\/tactics\/([^/]+)\/?$/;
 const ENDGAME_PATH = /^\/learn\/endgames\/([^/]+)\/?$/;
 
@@ -174,6 +176,7 @@ export function startApp({
   const progress = createTrainerProgress(); // P2 U5: per-device trainer progress
   const endgamesApi = createEndgamesApi(fetchImpl); // P2 U6
   if (!sharedRegistry.has(ENDGAMES_TAB.id)) registerTab(ENDGAMES_TAB);
+  if (!sharedRegistry.has(SAVED_TAB.id)) registerTab(SAVED_TAB); // 2026-11-26 saved positions
   const origin = win.location.origin;
   // P2 U1: Share opens the share dialog (BR3.1-BR3.6); it replaced the inline link field.
   const shareDialog = createShareDialog(shareDialogElement, { trigger: shareButton, navigator: win.navigator });
@@ -220,7 +223,13 @@ export function startApp({
   const yourGamesMemory = {}; // P2 U2: the lobby panel's request cap and last rows, kept across lobby rebuilds
   // P2 U4: this page's computer-room state (reset when the room is left).
   let computerUi = freshComputerUi();
+  // 2026-11-26 saved positions: the watch panel's pace, pause and the computer's best line (FR7.1, FR7.2).
+  let watchUi = freshWatchUi();
   const choiceStorage = safeStorage();
+
+  function freshWatchUi() {
+    return { paused: false, timer: null, calling: false, line: null, lineKey: null, lineCalling: false };
+  }
 
   function freshComputerUi() {
     return { hintPending: false, hint: null, noAnswer: false, attempts: 0, lastAttemptAt: null, timer: null, calling: false, position: null };
@@ -261,8 +270,24 @@ export function startApp({
         navigate(`/learn/tactics/${theme}`);
         showPuzzle(theme);
       },
-      context: { endgamesApi, onOpenEndgame: openEndgame },
+      context: {
+        endgamesApi,
+        onOpenEndgame: openEndgame,
+        positionsApi: api, // saved positions (FR3, FR5-FR7)
+        doc,
+        getLevel: () => readChoice(choiceStorage).level || "casual",
+        onStarted: startedFromPosition,
+        onMessage: (text) => announce(text),
+      },
     });
+  }
+
+  /** A game started from a saved position: keep its seat and open it like any new room. */
+  async function startedFromPosition(created, kind, level) {
+    if (level) writeChoice(choiceStorage, { ...readChoice(choiceStorage), level });
+    storeSeat(created.code, { token: created.token, slot: created.slot });
+    win.history.pushState(null, "", `/r/${created.code}`);
+    await openRoom(created.code, created);
   }
 
   function openEndgame(id) {
@@ -339,6 +364,23 @@ export function startApp({
         onResign: () => versionedAction((code, token, version) => api.resign(code, token, version)),
         onHint: requestHint,
         onComputerRetry: retryComputer,
+        onSavePosition: savePosition,
+        onOpenSaved: () => {
+          navigate("/learn/saved");
+          showHub("saved");
+        },
+        onResetPosition: () => versionedAction((code, token, version) => api.resetPosition(code, token, version)),
+        onWatchPause: (paused) => {
+          watchUi.paused = paused;
+          if (paused && watchUi.timer !== null) {
+            win.clearTimeout(watchUi.timer);
+            watchUi.timer = null;
+          }
+          redrawGame();
+          maybeWatchStep();
+        },
+        onWatchStep: () => callWatchMove(),
+        onTakeOver: (colour) => seatAction((code, token) => api.takeOverSide(code, token, colour)),
         onBackToGames: () => {
           if (win.location.pathname !== "/") win.history.pushState(null, "", "/");
           goLobby();
@@ -373,6 +415,8 @@ export function startApp({
       hint: computerUi.hint,
       noAnswer: computerUi.noAnswer,
       takeover: takeover ? { phase: takeover.phase } : null,
+      watchPaused: watchUi.paused,
+      bestLine: watchUi.line,
     });
   }
 
@@ -446,6 +490,8 @@ export function startApp({
       if (state.transition === "newGame") game.focusBoard();
       callSafely("onSnapshot", state.snapshot, view);
       maybeResumeComputer();
+      maybeWatchStep();
+      maybeBestLine();
     }
     wasYourMove = view.yourMove;
   }
@@ -586,6 +632,8 @@ export function startApp({
     roomGeneration += 1;
     if (computerUi.timer !== null) win.clearTimeout(computerUi.timer);
     computerUi = freshComputerUi();
+    if (watchUi.timer !== null) win.clearTimeout(watchUi.timer);
+    watchUi = freshWatchUi();
     shareButton.hidden = false;
     stopJoiner();
     stopTakeover();
@@ -742,6 +790,7 @@ export function startApp({
     if (lessonId === null) return showHub();
     if (lessonId === "tactics") return showHub("tactics");
     if (lessonId === "endgames") return showHub("endgames");
+    if (lessonId === "saved") return showHub("saved");
     return showLesson(lessonId);
   }
 
@@ -858,6 +907,72 @@ export function startApp({
     }
     if (answer.ok || answer.status !== 0) handleAnswer(answer); // a network failure just counts as a try
     maybeResumeComputer(); // still idle on the computer's turn (busy, failed): the next try, or give up
+  }
+
+  // --- saved positions (2026-11-26) ---------------------------------------------
+
+  /** FR1: save this game's current position for the player; the screen shows the notice. */
+  async function savePosition() {
+    if (!state.code || !roomToken) return null;
+    const answer = await api.savePosition(state.code, roomToken);
+    return answer.ok ? { ok: true } : { ok: false, message: answer.message };
+  }
+
+  function watching() {
+    const snapshot = state.snapshot;
+    return Boolean(snapshot && roomToken && !state.watching && snapshot.status === "playing"
+      && snapshot.origin && snapshot.origin.autoplay);
+  }
+
+  /** FR7.1: while not paused, ask for the next computer move a few seconds after the last one. */
+  function maybeWatchStep() {
+    if (!watching() || watchUi.paused || watchUi.calling || watchUi.timer !== null) return;
+    if (state.snapshot.computer && state.snapshot.computer.state !== "idle") return;
+    const generation = roomGeneration;
+    watchUi.timer = win.setTimeout(() => {
+      watchUi.timer = null;
+      if (generation === roomGeneration && !watchUi.paused) callWatchMove();
+    }, WATCH_DELAY_MS);
+  }
+
+  /** One computer move for whichever side is to move (Step, or the paced loop). */
+  async function callWatchMove() {
+    if (!watching() || watchUi.calling) return;
+    const generation = roomGeneration;
+    watchUi.calling = true;
+    let answer;
+    try {
+      answer = await api.computerMove(state.code, roomToken);
+    } finally {
+      if (generation === roomGeneration) watchUi.calling = false;
+    }
+    if (generation !== roomGeneration) return;
+    if (answer.ok && answer.data && answer.data.computer && answer.data.computer.message && screen && screen.kind === "game") {
+      screen.ui.flash(answer.data.computer.message);
+    }
+    if (answer.ok || answer.status !== 0) handleAnswer(answer);
+  }
+
+  /** FR7.2: the computer's best line for the position on the board, once per position. */
+  async function maybeBestLine() {
+    if (!watching()) return;
+    const key = `${state.snapshot.game}:${state.snapshot.version}:${state.snapshot.fen}`;
+    if (key === watchUi.lineKey || watchUi.lineCalling) return;
+    const generation = roomGeneration;
+    watchUi.lineKey = key;
+    watchUi.line = null;
+    watchUi.lineCalling = true;
+    let answer;
+    try {
+      answer = await api.bestLine(state.code, roomToken);
+    } finally {
+      if (generation === roomGeneration) watchUi.lineCalling = false;
+    }
+    if (generation !== roomGeneration) return;
+    if (answer.ok && answer.data && Array.isArray(answer.data.line) && watchUi.lineKey === key) {
+      watchUi.line = answer.data.line;
+      redrawGame();
+    } else if (watchUi.lineKey !== key) maybeBestLine();
   }
 
   /** "Try again" after "The computer didn't answer.": one more call, with a fresh count. */

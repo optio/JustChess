@@ -34,3 +34,7 @@ Density is driven by two wrapping rows, broad margins and multiple explanatory l
 
 Existing browser tests depend on player-save and player-link, set the nickname field directly and override window.confirm before regeneration. Update those expectations for edit activation and actual modal confirm/cancel/Escape/focus return. Add meaningful failure/pending coverage; current Node tests exercise the client, not mountPlayerFooter DOM states. No tests, builds, screenshot checks or browser runs were executed for this scan. Backend/persistence and other prior prose are not reverified.
 
+## Saved-positions findings (2026-11-26)
+
+Risk: `SCHEMA_VERSION` changes do not migrate data (db.py docstring), so this feature must add tables only through `RUNTIME_SCHEMA`. Tests use temporary databases (tests/core/conftest.py, per HANDOVER); a new table needs SQLite and PostgreSQL-adapter coverage like the existing runtime tables. The engine queue is shared with live games, so any computer-vs-computer demo needs the endgame trainer's busy refusal and wait limit. No tests or builds were run for this scan.
+

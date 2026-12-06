@@ -469,6 +469,115 @@ function buildComputerRow(call) {
   };
 }
 
+/**
+ * Saved positions (2026-11-26): "Save position" with its notice (FR1.1, FR1.3), the
+ * "From saved: …" label (FR5.3, FR6.2), "Back to the saved position" with a confirm
+ * (FR5.2, FR7.5) and the watch panel while the computer plays both sides (FR7.1-FR7.3).
+ */
+function buildSavedRow(call) {
+  const root = make("div", { className: "saved-row", "data-testid": "saved-row" });
+  const origin = make("p", { className: "saved-origin t-small", "data-testid": "origin-label" });
+  const buttons = make("div", { className: "saved-buttons" });
+  const save = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "save-position" }, "Save position");
+  const reset = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "reset-position" }, "Back to the saved position");
+  buttons.append(save, reset);
+  const notice = make("p", { className: "saved-notice t-small", role: "status", "data-testid": "save-notice" });
+  notice.hidden = true;
+  const confirm = make("div", { className: "computer-confirm", role: "alertdialog", "aria-labelledby": "reset-confirm-text", "data-testid": "reset-confirm" });
+  const question = make("p", { className: "computer-confirm-text", id: "reset-confirm-text" }, "Go back to the saved position? The moves since then are removed.");
+  const yes = make("button", { className: "btn btn-primary", type: "button", "data-testid": "reset-confirm-yes" }, "Go back");
+  const no = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "reset-confirm-no" }, "Keep playing");
+  const confirmButtons = make("div", { className: "computer-confirm-actions" });
+  confirmButtons.append(yes, no);
+  confirm.append(question, confirmButtons);
+  confirm.hidden = true;
+
+  const watch = make("div", { className: "watch-panel", role: "group", "aria-label": "The computer plays both sides", "data-testid": "watch-panel" });
+  const watchButtons = make("div", { className: "watch-buttons" });
+  const pause = make("button", { className: "btn btn-secondary", type: "button", "aria-pressed": "false", "data-testid": "watch-pause" }, "Pause");
+  const step = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "watch-step" }, "Step");
+  watchButtons.append(pause, step);
+  const takeButtons = make("div", { className: "watch-buttons" });
+  const takeWhite = make("button", { className: "btn btn-primary", type: "button", "data-testid": "take-over-white" }, "Take over White");
+  const takeBlack = make("button", { className: "btn btn-primary", type: "button", "data-testid": "take-over-black" }, "Take over Black");
+  takeButtons.append(takeWhite, takeBlack);
+  const line = make("p", { className: "watch-line t-small", "aria-live": "polite", "data-testid": "best-line" });
+  watch.append(watchButtons, takeButtons, line);
+  watch.hidden = true;
+  root.append(origin, buttons, notice, confirm, watch);
+  root.hidden = true;
+  let paused = false;
+
+  function closeConfirm({ returnFocus = true } = {}) {
+    if (confirm.hidden) return;
+    confirm.hidden = true;
+    if (returnFocus) reset.focus({ preventScroll: true });
+  }
+
+  busyClick(save, async () => {
+    notice.hidden = true;
+    const answer = await call("onSavePosition");
+    if (!answer) return;
+    notice.replaceChildren();
+    if (answer.ok) {
+      const link = make("a", { href: "/learn/saved", "data-testid": "save-notice-link" }, "Training → Saved");
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        call("onOpenSaved");
+      });
+      notice.append(make("span", {}, "Position saved. Find it in "), link, make("span", {}, "."));
+    } else notice.append(make("span", {}, answer.message || "The position could not be saved."));
+    notice.dataset.tone = answer.ok ? "ok" : "error";
+    notice.hidden = false;
+  });
+  reset.addEventListener("click", () => {
+    if (isBusy(reset)) return;
+    confirm.hidden = false;
+    no.focus({ preventScroll: true });
+  });
+  no.addEventListener("click", () => closeConfirm());
+  yes.addEventListener("click", () => {
+    closeConfirm({ returnFocus: false });
+    runBusy(reset, () => call("onResetPosition"));
+  });
+  confirm.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeConfirm();
+  });
+  pause.addEventListener("click", () => call("onWatchPause", !paused));
+  busyClick(step, () => call("onWatchStep"));
+  busyClick(takeWhite, () => call("onTakeOver", "white"));
+  busyClick(takeBlack, () => call("onTakeOver", "black"));
+
+  return {
+    root,
+    render(view) {
+      const saved = view.saved || { canSave: false, origin: null, canReset: false, watch: null };
+      origin.textContent = saved.origin || "";
+      origin.hidden = !saved.origin;
+      save.hidden = !saved.canSave;
+      reset.hidden = !saved.canReset;
+      if (!saved.canReset) closeConfirm({ returnFocus: false });
+      buttons.hidden = save.hidden && reset.hidden;
+      watch.hidden = !saved.watch;
+      if (saved.watch) {
+        paused = saved.watch.paused;
+        pause.textContent = paused ? "Resume" : "Pause";
+        pause.setAttribute("aria-pressed", String(paused));
+        step.disabled = !paused;
+        line.textContent = saved.watch.line && saved.watch.line.length
+          ? `Computer's best line: ${saved.watch.line.join(" ")}` : "Computer's best line: working it out…";
+      }
+      root.hidden = origin.hidden && buttons.hidden && watch.hidden && notice.hidden;
+    },
+    clearNotice() {
+      notice.hidden = true;
+    },
+  };
+}
+
 function buildContinueRow(onContinueLink, onCopy) {
   const row = make("div", { className: "continue-row", "data-testid": "continue-row" });
   const heading = make("p", { className: "continue-title" }, "Continue on another device");
@@ -611,10 +720,11 @@ export function createGameScreen(container, deps = {}) {
   const requestBanner = buildRequestBanner(call); // P2 U3: above the status (Screen 6)
   const computerRow = buildComputerRow(call); // P2 U4
   const takeoverRow = buildTakeoverRow(call); // 2026-11-23: a watcher asks to play
+  const savedRow = buildSavedRow(call); // 2026-11-26: saved positions
   const backToGames = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "joiner-back" }, "Back to your games");
   backToGames.hidden = true;
   backToGames.addEventListener("click", () => call("onBackToGames"));
-  side.append(requestBanner.root, status, captured.root, flashLine, notifyBanner, claims, computerRow.root, passAlong.row, takeoverRow.root, backToGames,
+  side.append(requestBanner.root, status, captured.root, flashLine, notifyBanner, claims, computerRow.root, savedRow.root, passAlong.row, takeoverRow.root, backToGames,
     notices, actions,
     sheetPanel, sheet, score, drawer);
   const banner = make("button", { className: "btn btn-primary lessons-banner", type: "button", "data-testid": "lessons-banner" }, BANNER_TEXT);
@@ -849,6 +959,7 @@ export function createGameScreen(container, deps = {}) {
     requestBanner.render(view.joinRequest || null);
     takeoverRow.render(view.takeover || null);
     computerRow.render(view.computer || null);
+    savedRow.render(view);
     hintArrow.show(view.computer ? view.computer.hint : null, view.board.orientation);
     backToGames.hidden = true;
     renderNotices(view.notices);

@@ -272,3 +272,11 @@ share-dialog.js manages a native modal with focus wrapping/restoration; screens/
 
 Node tests cover recovery parsing, credential restoration and regeneration session retention. Browser tests submit nickname, use the recovery anchor across devices and stub native confirmation. They do not currently test saved/edit UI or a footer regeneration modal.
 
+## Player Profiles API
+
+justchess/players.py with `_add_player_routes` in api.py: anonymous players, hashed session and recovery tokens, nickname moderation, seat ownership (`seats.player_id`). `authenticate` is the ownership check for any per-player data.
+
+## Saved Position Seams
+
+Not a component yet: the points a saved-positions feature plugs into. Games Module replay (moves are the source of truth), the additive `RUNTIME_SCHEMA` in db.py, the stateless Endgame Trainer play route as the model for playing a position against the computer, computer room creation for a full game, and the Trainer Hub tab registry. See architecture.md "Saved-positions seams".
+

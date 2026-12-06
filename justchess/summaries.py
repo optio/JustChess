@@ -95,6 +95,7 @@ class _RoomFacts:
     game: games.Game
     pending_request: bool
     nicknames: dict[str, str] = field(default_factory=dict)  # slot -> the seat's player nickname, when it has one
+    origin: str | None = None  # saved positions: the name of the position the room started from
 
 
 def _load_room(conn: sqlite3.Connection, code: str, now: float) -> _RoomFacts | None:
@@ -109,7 +110,9 @@ def _load_room(conn: sqlite3.Connection, code: str, now: float) -> _RoomFacts | 
         (code, now),
     ).fetchone() is not None
     names = {slot: name for slot, name in players.names(conn, code).items() if name}
-    return _RoomFacts(rooms.get_room(conn, code), rooms.get_seats(conn, code), game, pending, names)
+    origin = conn.execute("SELECT name FROM room_origins WHERE room_code = ?", (code,)).fetchone()
+    return _RoomFacts(rooms.get_room(conn, code), rooms.get_seats(conn, code), game, pending, names,
+                      origin[0] if origin is not None else None)
 
 
 def _seat_for(facts: _RoomFacts, token: str) -> rooms.Seat | None:
@@ -165,6 +168,7 @@ def summarize(facts: _RoomFacts, seat: rooms.Seat) -> dict[str, object]:
         # The friend's nickname, when they joined and set one (never the computer's seat).
         "opponentNickname": facts.nicknames.get(rooms.other_slot(seat.slot)) if _opponent(facts, seat.slot) == "joined" else None,
         "passAlong": room.mode == rooms.MODE_PASS_ALONG,
+        "origin": facts.origin,
     }
 
 
