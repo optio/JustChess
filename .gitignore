@@ -263,3 +263,6 @@ aidlc/diagnostics/
 # END AI-DLC:gitignore
 # written by the Vercel build (justchess.version)
 build-version.txt
+
+# Node.js dependencies
+node_modules/

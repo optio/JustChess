@@ -130,7 +130,7 @@ def test_root_and_room_paths_serve_the_new_shell(client: TestClient) -> None:
         parser.feed(html)
         assert '<html lang="en">' in html
         assert '<main id="app"' in html and 'aria-live="polite"' in html
-        assert parser.module_scripts == ["/static/js/app.js"], parser.module_scripts
+        assert parser.module_scripts == ["/static/js/app.js", "/static/js/analytics.js"], parser.module_scripts
         assert html.index("/static/js/boot.js") < html.index("/static/css/tokens.css"), "boot.js runs before the CSS"
         for sheet in ("tokens.css", "base.css", "board.css", "app.css", "training.css"):
             assert f"/static/css/{sheet}" in html
