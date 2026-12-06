@@ -215,6 +215,7 @@ export function startApp({
     }),
   }));
 
+  let playerReady = Promise.resolve(); // the player check started at the end of startApp
   let state = initialState();
   let screen = null; // { kind: "lobby" | "game", ui }
   let live = null;
@@ -860,6 +861,7 @@ export function startApp({
   async function startGame() {
     const lobby = screen && screen.kind === "lobby" ? screen.ui : null;
     if (lobby) lobby.setBusy(true);
+    await playerReady; // the new seat is attached to this player (issue #7: the lobby can show first)
     const created = await api.createRoom();
     if (lobby) lobby.setBusy(false);
     if (!created.ok) {
@@ -873,7 +875,8 @@ export function startApp({
     await openRoom(code, created.data);
   }
 
-  function joinByCode(code) {
+  async function joinByCode(code) {
+    await playerReady; // as startGame: join as this player
     win.history.pushState(null, "", `/r/${code}`);
     openRoom(code);
   }
@@ -1181,7 +1184,15 @@ export function startApp({
 
   const recovery = recoveryFragment(win.location.hash) || (win.location.hash.startsWith("#player=") ? "invalid" : null);
   if (win.location.hash.startsWith("#player=")) win.history.replaceState(null, "", win.location.pathname + win.location.search);
-  player.init(recovery).finally(() => { playerFooter.render(); route(); });
+  playerReady = player.init(recovery).finally(() => playerFooter.render());
+  if (!recovery && win.location.pathname === "/") {
+    // Issue #7: the lobby shows at once; the player check (which can add this player's games
+    // from other devices) finishes in the background, then "Your games" refreshes.
+    route();
+    playerReady.finally(() => refreshLobbyGames());
+  } else {
+    playerReady.finally(() => route()); // rooms, trainers and recovery need the player first
+  }
 
   return {
     get state() {

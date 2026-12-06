@@ -289,3 +289,43 @@ def test_serverless_failed_reply_preserves_durable_backoff(computer_client, comp
     client.post(f"/api/rooms/{made['code']}/computer-move", json={"token": made["token"]})
     with svc.db.read() as conn:
         assert conn.execute("SELECT owner FROM work_claims").fetchone()[0] == owner
+
+
+def test_serverless_cold_start_answers_page_before_engine_is_ready(tmp_path, monkeypatch):
+    """Issue #7: on Vercel the engine starts in the background; only engine requests wait for it."""
+    import threading
+    from justchess.api import engine_free
+    monkeypatch.setenv("VERCEL", "1")
+    release, started = threading.Event(), threading.Event()
+
+    def slow_ensure(*_):
+        started.set()
+        assert release.wait(10), "the test never released the engine start"
+        return stockfish_install.EngineResult(error="off")
+
+    monkeypatch.setattr(stockfish_install, "ensure_stockfish", slow_ensure)
+    with TestClient(create_app(db_path=tmp_path / "cold.sqlite3", engine_dir=tmp_path / "engine")) as client:
+        assert started.wait(5), "the engine start began in the background"
+        assert client.get("/").status_code == 200, "the lobby page does not wait for the engine"
+        assert client.get("/static/js/app.js").status_code == 200
+        assert client.post("/api/player/create", json={}).status_code in (200, 201)
+        assert not client.app.state.engine_ready.done(), "the engine was still starting meanwhile"
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            health = pool.submit(client.get, "/api/health")
+            time.sleep(0.2)
+            assert not health.done(), "an engine request waits for the start to finish"
+            release.set()
+            answer = health.result(10)
+        assert answer.json()["engine"] == "unavailable", "a failed start gives the usual answer"
+    assert engine_free("/") and engine_free("/r/ABC123") and engine_free("/learn/tactics/forks")
+    assert engine_free("/api/rooms/summaries") and engine_free("/static/css/app.css")
+    assert not engine_free("/api/rooms") and not engine_free("/api/rooms/ABC123/moves")
+    assert not engine_free("/ws/ABC123") and not engine_free("/api/health") and not engine_free("/api/endgames/k1/play")
+
+
+def test_local_start_still_waits_for_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setattr(stockfish_install, "ensure_stockfish", lambda *_: stockfish_install.EngineResult(error="off"))
+    with TestClient(create_app(db_path=tmp_path / "local.sqlite3", engine_dir=tmp_path / "engine")) as client:
+        assert client.app.state.engine_ready is None
+        assert client.get("/api/health").status_code == 503
