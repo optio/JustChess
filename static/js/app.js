@@ -954,10 +954,13 @@ export function startApp({
   }
 
   /** FR7.2: the computer's best line for the position on the board, once per position. */
+  function bestLineKey() {
+    return watching() ? `${state.snapshot.game}:${state.snapshot.version}:${state.snapshot.fen}` : null;
+  }
+
   async function maybeBestLine() {
-    if (!watching()) return;
-    const key = `${state.snapshot.game}:${state.snapshot.version}:${state.snapshot.fen}`;
-    if (key === watchUi.lineKey || watchUi.lineCalling) return;
+    const key = bestLineKey();
+    if (key === null || key === watchUi.lineKey || watchUi.lineCalling) return;
     const generation = roomGeneration;
     watchUi.lineKey = key;
     watchUi.line = null;
@@ -969,10 +972,16 @@ export function startApp({
       if (generation === roomGeneration) watchUi.lineCalling = false;
     }
     if (generation !== roomGeneration) return;
-    if (answer.ok && answer.data && Array.isArray(answer.data.line) && watchUi.lineKey === key) {
+    // The board may have moved on while this call was pending (Step, a move): drop the
+    // stale line and ask for the current position instead (PR #4 review).
+    if (bestLineKey() !== key) {
+      maybeBestLine();
+      return;
+    }
+    if (answer.ok && answer.data && Array.isArray(answer.data.line)) {
       watchUi.line = answer.data.line;
       redrawGame();
-    } else if (watchUi.lineKey !== key) maybeBestLine();
+    }
   }
 
   /** "Try again" after "The computer didn't answer.": one more call, with a fresh count. */

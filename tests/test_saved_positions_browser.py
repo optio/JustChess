@@ -109,8 +109,13 @@ def test_watch_the_computer_pause_step_and_take_over(computer_server: str, brows
     paused_at = page.js(PLIES)
     time.sleep(4)
     assert page.js(PLIES) == paused_at, "no moves while paused"
+    page.wait(f"!{line}.includes('working')", what="the paused position's best line")
+    paused_line = page.js(line)
     page.click("watch-step")
     page.wait(f"{PLIES} === {paused_at + 1}", what="exactly one step")
+    # PR #4 review: the line must follow the new board, never stay on the previous position's
+    page.wait(f"{line}.startsWith(\"Computer's best line: \") && !{line}.includes('working') && {line} !== {paused_line!r}",
+              what="the best line for the stepped position")
     turn = page.js("document.querySelector('[data-testid=status-sub]').textContent.includes('White to move') ? 'white' : 'black'")
     page.click(f"take-over-{turn}")
     page.wait(f"!{VISIBLE.format(testid='watch-panel')}", what="the watch panel closes")
