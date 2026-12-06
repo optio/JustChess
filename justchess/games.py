@@ -443,8 +443,53 @@ def _require_version(game: Game, version: int | None) -> None:
         raise DomainError(409, STALE_VERSION)
 
 
+def seed_moves(conn: sqlite3.Connection, game: Game, ucis: list[str], now: float) -> Game:
+    """Saved positions: play ``ucis`` from the start into a game that has no moves yet.
+
+    Each move is checked to be legal and stored like a played move (SAN and
+    capture), so replay, repetition and the 50-move rule see the full history.
+    The cached FEN is updated and the version goes up once. A move list that
+    would already end the game is refused (a position is saved from a game
+    still being played).
+    """
+    if load_moves(conn, game.game_id):
+        raise DomainError(409, "This game already has moves")
+    board = chess.Board()
+    rows = []
+    for ply, uci in enumerate(ucis, start=1):
+        move = _parse_legal_move(board, uci)
+        san = board.san(move)
+        captured_piece, captured_square = capture_info(board, move)
+        board.push(move)
+        rows.append((game.game_id, ply, move.uci(), san, now, captured_piece, captured_square))
+    if automatic_end(board) is not None:
+        raise DomainError(400, "This position is already over")
+    for row in rows:
+        conn.execute("INSERT INTO moves (game_id, ply, uci, san, played_at, captured_piece, captured_square) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)", row)
+    conn.execute("UPDATE games SET fen = ?, version = version + 1 WHERE game_id = ?", (board.fen(), game.game_id))
+    return current_game(conn, game.room_code)
+
+
+def reset_to(conn: sqlite3.Connection, game: Game, plies: int, version: int | None = None) -> Game:
+    """Saved positions: drop every move after the first ``plies`` of a playing game; version up once.
+
+    409 "Game is over" unless playing, 409 "Already at the saved position" when
+    there is nothing after the saved position.
+    """
+    _require_playing(game)
+    _require_version(game, version)
+    moves = load_moves(conn, game.game_id)
+    if len(moves) <= plies:
+        raise DomainError(409, "Already at the saved position")
+    conn.execute("DELETE FROM moves WHERE game_id = ? AND ply > ?", (game.game_id, plies))
+    fen = replay_board(moves[:plies]).fen()
+    conn.execute("UPDATE games SET fen = ?, version = version + 1 WHERE game_id = ?", (fen, game.game_id))
+    return current_game(conn, game.room_code)
+
+
 def takeback(conn: sqlite3.Connection, game: Game, now: float, computer_to_move_without_reply: bool,
-             version: int | None = None, player_slot: str = "A") -> Game:
+             version: int | None = None, player_slot: str = "A", floor: int = 0) -> Game:
     """P2 U4 BR4.1: take back moves in a playing computer game; return the game after it.
 
     On the player's turn, after at least one player move: the last two plies
@@ -469,7 +514,7 @@ def takeback(conn: sqlite3.Connection, game: Game, now: float, computer_to_move_
         raise DomainError(409, WAIT_FOR_COMPUTER)
     else:
         remove = 1 if player_moves >= 1 else 0
-    if remove == 0:
+    if remove == 0 or len(moves) - remove < floor:  # saved positions: never before the saved position
         raise DomainError(409, NOTHING_TO_TAKE_BACK)
     keep = len(moves) - remove
     conn.execute("DELETE FROM moves WHERE game_id = ? AND ply > ?", (game.game_id, keep))

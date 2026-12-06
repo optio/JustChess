@@ -461,6 +461,24 @@ CREATE TABLE IF NOT EXISTS room_declines (
     declined_at DOUBLE PRECISION NOT NULL,
     PRIMARY KEY(room_code, address_hash)
 );
+CREATE TABLE IF NOT EXISTS saved_positions (
+    position_id TEXT PRIMARY KEY,
+    player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    moves TEXT NOT NULL,
+    fen TEXT NOT NULL,
+    colour TEXT NOT NULL,
+    source_game_id INTEGER NOT NULL,
+    opponent TEXT NOT NULL,
+    created_at DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS saved_positions_player ON saved_positions(player_id, created_at);
+CREATE TABLE IF NOT EXISTS room_origins (
+    room_code TEXT PRIMARY KEY REFERENCES rooms(code) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    moves TEXT NOT NULL,
+    autoplay INTEGER NOT NULL DEFAULT 0
+);
 """
 
 

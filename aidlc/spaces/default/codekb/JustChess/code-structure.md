@@ -41,3 +41,10 @@ Generated puzzle rows, demo files, binary fonts/pieces and the broad test suite 
 - tests/js/player-identity.test.mjs: pure identity-client checks; tests/test_player_identity_browser.py: actual recovery/footer interactions.
 - static/js/app.js: skimmed mounting/onChange/startup integration; README player-help section skimmed.
 
+## Saved-positions change surface (2026-11-26)
+
+- justchess/db.py: `RUNTIME_SCHEMA` for an additive table; justchess/players.py: `authenticate` for ownership.
+- justchess/games.py: `replay_board`, `start_game`, `create_computer_game`, move rows (seeding a room with moves).
+- justchess/api.py: route groups `_add_player_routes`, `_add_room_routes`, `_create_computer_room`, `_add_endgame_routes` (stateless play model).
+- static/js/training/hub-tabs.js, hub.js: new tab; static/js/training/endgame.js and endgame-state.js: board-against-computer screen to reuse; static/js/screens/game.js: where a "save this position" action would sit; static/js/api.js: HTTP client.
+

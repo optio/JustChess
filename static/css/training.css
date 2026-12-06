@@ -238,6 +238,10 @@
 .hub-row-subtitle { font-size: var(--fs-13); color: var(--muted); }
 .hub-row-done { font-size: var(--fs-13); font-weight: 700; color: var(--baize); }
 .hub-row-action { flex: 0 0 auto; min-height: 44px; }
+.hub-row.has-actions { flex-wrap: wrap; } /* saved positions: several actions wrap under the title */
+.hub-row-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; }
+.saved-dialog .computer-group { margin: 8px 0 0; }
+.saved-dialog .link-field { width: 100%; margin-top: 4px; }
 .hub-credit { margin: 0; font-size: var(--fs-13); }
 .hub-credit:empty { display: none; }
 

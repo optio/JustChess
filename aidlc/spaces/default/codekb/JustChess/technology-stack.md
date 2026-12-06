@@ -25,3 +25,7 @@ pyproject.toml retains Python >=3.11, uv package=false and pytest configuration;
 
 Plain ES modules and DOM APIs; native dialog.showModal is already used by sharing. Clipboard API copies private links; CSS flex wrapping styles current footer. Node built-in tests cover the client and pytest-driven Chromium checks cover real interaction. No new dependency is needed to match existing modal/icon patterns. Manifest, backend schema and lock versions above remain historical outside-focus context.
 
+## Saved-positions technologies (2026-11-26)
+
+FastAPI with Pydantic request models; python-chess for FEN, SAN and replay; local Stockfish through the engine queue; SQLite or PostgreSQL (psycopg) via the db/postgres adapter. All are already present, so the feature needs nothing new.
+

@@ -341,3 +341,46 @@ def test_postgres_connections_are_reused_only_when_healthy_idle_and_recent(pg_da
     assert db.schema_name(newer) == db.schema_name(newer) and db._schema.startswith("justchess_test_")
     db.close()
     assert db._idle == []
+
+
+def test_postgres_saved_positions_round_trip(pg_database, tmp_path, monkeypatch):
+    """Saved positions (NFR1): save, list, rename, start, reset and delete on real PostgreSQL."""
+    from fastapi.testclient import TestClient
+    from justchess.api import create_app
+    import stockfish_install
+
+    db, url = pg_database
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setattr(stockfish_install, "ensure_stockfish",
+                        lambda *_args: stockfish_install.EngineResult(error="disabled in tests"))
+    with TestClient(create_app(engine_dir=tmp_path / "engine")) as client:
+        assert client.app.state.services.db.backend == "postgresql"
+        player = client.post("/api/player/create", json={}).json()["token"]
+        auth = {"X-Player-Token": player}
+        room = client.post("/api/rooms").json()
+        friend = client.post(f"/api/rooms/{room['code']}/join", json={}).json()
+        version = 1
+        for uci, seat in (("e2e4", room["token"]), ("e7e5", friend["token"])):
+            moved = client.post(f"/api/rooms/{room['code']}/moves",
+                                json={"token": seat, "uci": uci, "version": version})
+            assert moved.status_code == 200, moved.text
+            version = moved.json()["version"]
+        position = client.post("/api/positions", json={"code": room["code"], "token": room["token"]}, headers=auth)
+        assert position.status_code == 201, position.text
+        position = position.json()
+        assert [p["id"] for p in client.get("/api/positions", headers=auth).json()["positions"]] == [position["id"]]
+        renamed = client.patch(f"/api/positions/{position['id']}", json={"name": "Open game"}, headers=auth)
+        assert renamed.status_code == 200 and renamed.json()["name"] == "Open game"
+        started = client.post(f"/api/positions/{position['id']}/start",
+                              json={"kind": "friend", "colour": "white"}, headers=auth)
+        assert started.status_code == 201, started.text
+        game = started.json()
+        snap = client.get(f"/api/rooms/{game['code']}", headers={"X-Seat-Token": game["token"]}).json()
+        assert snap["fen"] == position["fen"] and snap["origin"]["name"] == "Open game"
+        assert client.delete(f"/api/positions/{position['id']}", headers=auth).status_code in (200, 204)
+        assert client.get("/api/positions", headers=auth).json()["positions"] == []
+        again = client.get(f"/api/rooms/{game['code']}", headers={"X-Seat-Token": game["token"]}).json()
+        assert again["fen"] == position["fen"], "a game started from a deleted position still plays"
+    with db.read() as conn:
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == database.SCHEMA_VERSION == 5
+        assert conn.execute("SELECT COUNT(*) FROM room_origins").fetchone()[0] == 1

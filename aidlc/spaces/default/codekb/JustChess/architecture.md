@@ -71,3 +71,25 @@ sequenceDiagram
 
 Text fallback: footer submits through the player client, receives an authoritative profile or error, then renders profile state and operation feedback. New saved/edit UI should transition only after successful submission.
 
+## Saved-positions seams (2026-11-26 focused scan)
+
+- **Rules state is replayed, not stored.** `games.replay_board` rebuilds every board from the standard start by replaying the stored UCI moves; `games.fen` is only a display cache (justchess/games.py docstring and `replay_board`). Rooms cannot start from a custom FEN. A position saved from a game is therefore fully described by its move list, and a room can be seeded by inserting those moves before play.
+- **Stateless position play exists.** The endgame trainer plays any FEN against the computer without a room: the client sends the whole move list to `POST /api/endgames/{id}/play`; the server replays from the position FEN, judges it, and asks the shared Engine queue for a reply (`_defender_reply`, with busy refusal and wait limit).
+- **Per-player data.** `players.authenticate(conn, X-Player-Token)` resolves `player_id`; seats link to it. No other per-player table exists.
+- **Schema rule.** A `SCHEMA_VERSION` bump discards older SQLite data and PostgreSQL refuses unsupported versions. New persistent tables go in `RUNTIME_SCHEMA` (`CREATE TABLE IF NOT EXISTS`, created for both backends by `_prepare_runtime`).
+- **Training hub.** Tabs come from a registry (`hub-tabs.js`, ids limited by `TAB_IDS`); a tab supplies `load()` returning rows that each have one action button.
+
+```mermaid
+sequenceDiagram
+  participant Trainer as Endgame trainer (browser)
+  participant API as FastAPI /api/endgames
+  participant Engine as Engine queue (Stockfish)
+  Trainer->>API: POST /{id}/play {moves}
+  API->>API: replay FEN + moves, judge
+  API->>Engine: submit(board, skill, think)
+  Engine-->>API: reply move
+  API-->>Trainer: verdict, reply, fen, legalMoves
+```
+
+Text fallback: the trainer posts the full move list; the server replays it from the position, judges the result, asks the engine for the defender's reply when play continues, and returns the verdict, reply and new legal moves.
+

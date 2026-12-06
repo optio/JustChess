@@ -58,7 +58,7 @@ def test_a_found_summary_has_every_field(client, clock):
         "colour": "white", "status": "playing", "yourTurn": True, "result": None, "endReason": None,
         "lastActivityAt": clock(), "endedAt": None,
         "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "pendingJoinRequest": False,
-        "opponentNickname": None, "passAlong": False,
+        "opponentNickname": None, "passAlong": False, "origin": None,
     }
 
 

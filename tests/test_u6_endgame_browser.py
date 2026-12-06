@@ -75,7 +75,7 @@ def test_a_queen_mate_is_played_against_the_computer_and_counted(endgame_server:
     page.go(endgame_server + "/learn")
     page.wait("!!document.querySelector('[data-testid=hub-tab-endgames]')", what="the Endgames tab")
     assert page.js("[...document.querySelectorAll('[role=tab]')].map((t) => t.dataset.tab)") == \
-        ["openings", "traps", "endgames", "tactics", "defence"]
+        ["openings", "traps", "endgames", "tactics", "defence", "saved"]  # 2026-11-26: Saved positions
     page.click("hub-tab-endgames")
     page.wait(f"!!document.querySelector('[data-testid=hub-action-{POSITION_ID}]')", what="the endgame row")
     page.wait(f"!document.querySelector('[data-testid=hub-action-{POSITION_ID}]').disabled", what="Play enabled")

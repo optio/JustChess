@@ -91,6 +91,7 @@ export function controlsFor(snapshot, { watching = false, hintPending = false } 
 /** BR5.4: the computer is to move, nothing is asked yet, and the engine is up. */
 export function shouldResume(snapshot) {
   if (!isComputerSeat(snapshot) || snapshot.status !== "playing") return false;
+  if (snapshot.origin && snapshot.origin.autoplay) return false; // saved positions: the watch panel sets the pace
   return snapshot.turn !== snapshot.colour && snapshot.computer.state === "idle" && snapshot.computer.available === true;
 }
 

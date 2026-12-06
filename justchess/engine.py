@@ -120,6 +120,8 @@ class _Request:
     state: str = "queued"
     position: int | None = None
     depth: int | None = None
+    want_line: bool = False  # saved positions (FR7.2): also keep the principal variation
+    line: list[chess.Move] = field(default_factory=list)
 
     def notify(self, state: str, position: int | None) -> None:
         self.state, self.position = state, position
@@ -148,6 +150,13 @@ class Ticket:
         except asyncio.CancelledError:
             self._engine.cancel(self)
             raise
+
+    def line(self) -> list[chess.Move]:
+        """The engine's expected line from the position (first move included), once the result came.
+
+        Empty unless the request was submitted with ``line=True``.
+        """
+        return list(self._request.line)
 
 
 class Engine:
@@ -248,14 +257,15 @@ class Engine:
     # --- requests -----------------------------------------------------------
 
     def submit(self, board: chess.Board, skill: int, think: float, on_progress: Progress | None = None,
-               depth: int | None = None) -> Ticket:
+               depth: int | None = None, line: bool = False) -> Ticket:
         """Queue a search synchronously and return its Ticket; raise EngineUnavailable or EngineBusy."""
         if not self.available:
             raise EngineUnavailable(self.reason or STARTING)
         if len(self._queue) >= self.max_queue:
             raise EngineBusy()
         future = asyncio.get_running_loop().create_future()
-        request = _Request(next(self._ids), board.copy(stack=True), skill, think, on_progress, future, depth=depth)
+        request = _Request(next(self._ids), board.copy(stack=True), skill, think, on_progress, future, depth=depth,
+                           want_line=line)
         ahead = len(self._queue) + (1 if self._current is not None else 0)
         request.state, request.position = ("thinking", None) if ahead == 0 else ("queued", ahead)
         self._queue.append(request)
@@ -327,6 +337,11 @@ class Engine:
     async def _search(self, request: _Request) -> chess.Move | None:
         if self._protocol is None:
             raise chess.engine.EngineTerminatedError("no engine process")
+        if request.want_line:
+            result = await self._protocol.play(request.board, search_limit(request.think, request.depth),
+                                               options={"Skill Level": request.skill}, info=chess.engine.INFO_PV)
+            request.line = list((result.info or {}).get("pv") or [])
+            return result.move
         result = await self._protocol.play(request.board, search_limit(request.think, request.depth),
                                            options={"Skill Level": request.skill})
         return result.move

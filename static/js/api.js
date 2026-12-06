@@ -74,10 +74,11 @@ async function readJson(response) {
 export function createApi(fetchImpl = globalThis.fetch, { base = "", player = null } = {}) {
   if (typeof fetchImpl !== "function") throw new TypeError("createApi needs a fetch function");
 
-  async function request(method, path, { body, token, signal } = {}) {
+  async function request(method, path, { body, token, signal, asPlayer = false } = {}) {
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (token) headers["X-Seat-Token"] = token;
+    if (asPlayer && player && player.token) headers["X-Player-Token"] = player.token; // saved positions
     const init = {
       method,
       headers,
@@ -216,6 +217,30 @@ export function createApi(fetchImpl = globalThis.fetch, { base = "", player = nu
       if (!valid) return Promise.resolve({ ok: false, status: 400, message: "Invalid summary request" });
       return request("POST", "/api/rooms/summaries", { body: { seats: list.map(({ code, token }) => ({ code, token })) } });
     },
+    // --- saved positions (2026-11-26) ---------------------------------------------
+    /** FR1: save the seat's current position; 201 with the position. */
+    savePosition(code, token) {
+      const clean = normalizeCode(code);
+      if (!clean) return invalidCode();
+      if (!isToken(token)) return missingToken();
+      return request("POST", "/api/positions", { body: { code: clean, token }, asPlayer: true });
+    },
+    /** FR3.1: { positions: [...], perGameLimit }. */
+    listPositions: ({ signal } = {}) => request("GET", "/api/positions", { asPlayer: true, signal }),
+    renamePosition: (id, name) => request("PATCH", `/api/positions/${encodeURIComponent(id)}`, { body: { name }, asPlayer: true }),
+    deletePosition: (id) => request("DELETE", `/api/positions/${encodeURIComponent(id)}`, { asPlayer: true }),
+    /** FR5.1, FR6.1, FR7.1: kind "computer" | "friend" | "watch" -> { code, token, slot, colour }. */
+    startPosition(id, kind, level, colour) {
+      const body = { kind, colour: COMPUTER_COLOURS.includes(colour) ? colour : "random" };
+      if (level) body.level = level;
+      return request("POST", `/api/positions/${encodeURIComponent(id)}/start`, { body, asPlayer: true });
+    },
+    resetPosition(code, token, version) {
+      if (!Number.isInteger(version) || version < 0) throw new TypeError("a reset needs the snapshot's version");
+      return seatAction(code, token, "reset-position", { version });
+    },
+    takeOverSide: (code, token, colour) => seatAction(code, token, "take-over-side", { colour }),
+    bestLine: (code, token) => seatAction(code, token, "best-line"),
     redeemContinue(code, continueToken) {
       const path = room(code);
       if (!path) return invalidCode();
