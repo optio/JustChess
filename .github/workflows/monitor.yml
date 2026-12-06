@@ -50,3 +50,14 @@ jobs:
           cron=$(curl -sS -m 30 -o /dev/null -w "%{http_code}" "$SITE/api/cron/maintenance")
           echo "homepage $home, cron without secret $cron"
           [ "$home" = 200 ] && [ "$cron" = 401 ] || { echo "::error::homepage $home / cron $cron"; exit 1; }
+
+      - name: Saved positions routes (no token must be refused)
+        run: |
+          # Saved positions (2026-12-06): proves the routes are deployed without
+          # touching anyone's data; a missing route would answer 404 or 405.
+          out=$(curl -sS -m 30 -o /dev/null -w "%{http_code} %{time_total}" "$SITE/api/positions") || out="000 0"
+          code=${out% *}; secs=${out#* }
+          echo "GET /api/positions without a token: HTTP $code in ${secs}s"
+          [ "$code" = 403 ] || { echo "::error::/api/positions answered $code (expected 403)"; exit 1; }
+          awk -v s="$secs" -v m="$MAX_SECONDS" 'BEGIN { exit (s <= m) ? 0 : 1 }' \
+            || { echo "::error::/api/positions took ${secs}s"; exit 1; }
