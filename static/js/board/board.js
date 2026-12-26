@@ -24,6 +24,9 @@
  *                            (is-last-opponent) and, when a new one arrives, a
  *                            short pulse on its destination (none under reduced
  *                            motion); "self" and null keep the plain tint.
+ * Added 2026-12-26 (optional):
+ *   faceToFace               true: the pieces of the player at the top are drawn upside
+ *                            down, for two people sitting across one device
  * Added in P2 U1 (optional):
  *   onCaptureShown({ piece, square })  a capture's shrink-and-fade copy has ended
  *                            (or, with no animation, right after the update). Captures
@@ -83,6 +86,7 @@ const DEFAULTS = Object.freeze({
   hintSquare: null,
   onCaptureShown: null,
   lastMoveBy: null,
+  faceToFace: false,
 });
 
 const MOTION_FALLBACK = { slide: 200, capture: 260, pulse: 300, ease: "cubic-bezier(.2,.7,.2,1)" };
@@ -95,7 +99,8 @@ function validateOptions(partial) {
   for (const key of Object.keys(partial)) {
     if (!Object.hasOwn(DEFAULTS, key)) throw new TypeError(`unknown board option ${JSON.stringify(key)}`);
   }
-  const { orientation, labels, legalMoves, onMove, onRejectedTap, hintSquare, onCaptureShown, lastMoveBy } = partial;
+  const { orientation, labels, legalMoves, onMove, onRejectedTap, hintSquare, onCaptureShown, lastMoveBy, faceToFace } = partial;
+  if (faceToFace !== undefined && typeof faceToFace !== "boolean") throw new TypeError("faceToFace must be a boolean");
   if (lastMoveBy !== undefined && lastMoveBy !== null && lastMoveBy !== "opponent" && lastMoveBy !== "self") {
     throw new TypeError(`lastMoveBy must be "opponent", "self" or null, got ${JSON.stringify(lastMoveBy)}`);
   }
@@ -212,6 +217,11 @@ export function createBoard(element, options = {}) {
     return `${opts.piecePath}${pieceColour(letter) === "white" ? "w" : "b"}${letter.toUpperCase()}.svg`;
   }
 
+  /** Face to face, the pieces of the player at the top are upside down (.is-flipped). */
+  function isFlipped(letter) {
+    return opts.faceToFace && pieceColour(letter) !== opts.orientation;
+  }
+
   function showPiece(button, letter) {
     let img = button.querySelector("img.piece:not(.piece-ghost)");
     if (!letter) {
@@ -227,6 +237,7 @@ export function createBoard(element, options = {}) {
       img.dataset.shown = letter;
     }
     img.classList.toggle("is-black", pieceColour(letter) === "black");
+    img.classList.toggle("is-flipped", isFlipped(letter));
   }
 
   function rovingSquare() {
@@ -318,8 +329,9 @@ export function createBoard(element, options = {}) {
       img.dataset.shown = move.piece;
     }
     img.classList.add("is-moving");
+    const sign = isFlipped(move.piece) ? -1 : 1; // the transform runs inside the piece's half turn
     const animation = img.animate(
-      [{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)` }, { transform: "translate(0, 0)" }],
+      [{ transform: `translate(${sign * (from.left - to.left)}px, ${sign * (from.top - to.top)}px)` }, { transform: "translate(0, 0)" }],
       { duration: motion.slide, easing: motion.ease },
     );
     track(animation, () => {
@@ -341,6 +353,7 @@ export function createBoard(element, options = {}) {
   function fadeCaptured(capture, motion) {
     const ghost = el("img", "piece piece-ghost", { alt: "", src: pieceSrc(capture.piece), "data-testid": "capture-ghost" });
     ghost.classList.toggle("is-black", pieceColour(capture.piece) === "black");
+    ghost.classList.toggle("is-flipped", isFlipped(capture.piece));
     dom.squares.get(capture.square).append(ghost);
     const animation = ghost.animate(
       [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: `scale(${CAPTURE_SCALE})` }],
@@ -417,7 +430,7 @@ export function createBoard(element, options = {}) {
   }
 
   function openPicker(from, to) {
-    const promise = openPromotion(dom.squares.get(to), pieceColour(shown[from]), opts.piecePath);
+    const promise = openPromotion(dom.squares.get(to), pieceColour(shown[from]), opts.piecePath, { flipped: isFlipped(shown[from]) });
     picker = promise;
     promise
       .then((piece) => {

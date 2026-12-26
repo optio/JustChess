@@ -1,7 +1,8 @@
 /**
  * Promotion picker for the JustChess board (U2, BR2.2).
  *
- *   openPromotion(anchorSquareEl, colour, piecePath) -> Promise<"q"|"r"|"b"|"n"|null>
+ *   openPromotion(anchorSquareEl, colour, piecePath, { flipped }) -> Promise<"q"|"r"|"b"|"n"|null>
+ *   flipped: draw the pieces upside down, for the player across the device
  *
  * Renders div[role=dialog][aria-label="Promote pawn to"] with queen, rook,
  * bishop and knight buttons in a column over the promotion square, opening
@@ -26,7 +27,7 @@ function pieceFile(colour, piece) {
   return `${colour === "white" ? "w" : "b"}${piece.toUpperCase()}.svg`;
 }
 
-function buildDialog(colour, piecePath) {
+function buildDialog(colour, piecePath, flipped) {
   const dialog = document.createElement("div");
   dialog.className = "promo";
   dialog.setAttribute("role", "dialog");
@@ -41,7 +42,8 @@ function buildDialog(colour, piecePath) {
     const img = document.createElement("img");
     img.src = piecePath + pieceFile(colour, piece);
     img.alt = "";
-    if (colour === "black") img.className = "is-black";
+    img.classList.toggle("is-black", colour === "black");
+    img.classList.toggle("is-flipped", flipped);
     button.append(img);
     dialog.append(button);
     return button;
@@ -62,12 +64,12 @@ function place(dialog, anchor, container) {
   else dialog.style.top = `${square.top - box.top - border}px`;
 }
 
-export function openPromotion(anchorSquareEl, colour, piecePath) {
+export function openPromotion(anchorSquareEl, colour, piecePath, { flipped = false } = {}) {
   const container = anchorSquareEl && anchorSquareEl.closest(".board-inlay");
   if (!container) return Promise.reject(new Error("openPromotion: the anchor square must be inside a .board-inlay"));
   if (colour !== "white" && colour !== "black") return Promise.reject(new TypeError(`openPromotion: bad colour ${colour}`));
 
-  const { dialog, buttons } = buildDialog(colour, piecePath);
+  const { dialog, buttons } = buildDialog(colour, piecePath, flipped);
   let finish;
   const promise = new Promise((resolve) => {
     let done = false;

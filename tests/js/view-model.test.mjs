@@ -248,6 +248,10 @@ test("2026-11-23: the board knows who made the last move (the opponent's gets th
   assert.equal(viewModel(snap({ ...afterE4, slot: null, colour: null }), { watching: true }).board.lastMoveBy, "opponent",
     "every move is someone else's for a watcher");
   assert.equal(viewModel(snap({ ...afterE4, mode: "pass_along" })).board.lastMoveBy, "self", "pass-along: all moves are yours");
+  assert.equal(viewModel(snap({ mode: "pass_along" })).board.faceToFace, true, "one device: the far pieces are turned");
+  assert.equal(viewModel(snap({ mode: "pass_along", slot: null, colour: null }), { watching: true }).board.faceToFace, false, "a watcher has their own screen");
+  assert.equal(viewModel(snap()).board.faceToFace, false);
+  assert.equal(viewModel(snap()).playing, true);
   assert.equal(viewModel(snap()).board.lastMoveBy, null, "no move yet");
 });
 

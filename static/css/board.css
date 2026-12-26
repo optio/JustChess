@@ -181,6 +181,11 @@
 
 .piece.is-black { filter: var(--piece-edge); }
 
+/* Face to face (pass-along): the far player's pieces are upside down. The rotate
+   property leaves transform and scale free for the motion and the selection. */
+.piece.is-flipped,
+.promo img.is-flipped { rotate: 180deg; }
+
 .piece.is-moving { z-index: 4; }
 .sq.is-selected .piece:not(.is-moving):not(.piece-ghost) { scale: var(--selected-piece-scale, 1.1); z-index: 3; }
 

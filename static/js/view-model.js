@@ -15,7 +15,9 @@
  * }
  *
  * View: {
- *   board:      { fen, orientation, legalMoves, lastMove (UCI or null), lastMoveBy ("self" | "opponent" | null), check, interactive }
+ *   board:      { fen, orientation, legalMoves, lastMove (UCI or null), lastMoveBy ("self" | "opponent" | null), check, interactive,
+ *                 faceToFace (pass-along: the far player's pieces are upside down) }
+ *   playing:    a game is under way (the game screen then offers focus mode)
  *   status:     { text, sub, tone: "baize" | "surface", dot: "solid" | "hollow" | "red" | "hourglass" | null }   BR3.4
  *   claims:     { draw: null | "threefold" | "fifty_moves" | "unknown", drawLabel, win }  BR3.7
  *   scoresheet: { rows: [{ number, white, black }], latest: { row, side } | null, result }  BR3.5
@@ -472,7 +474,9 @@ export function viewModel(snapshot, ctx = {}) {
       lastMoveBy: lastMoveByOf(snapshot, seat, passAlong),
       check: Boolean(snapshot.check),
       interactive,
+      faceToFace: passAlong,
     },
+    playing,
     status,
     claims: claimsOf(snapshot, seat, yourMove),
     scoresheet: scoresheetOf(snapshot),
