@@ -96,6 +96,7 @@ export function createLessonsApi(fetchImpl = (...args) => globalThis.fetch(...ar
       return { ok: false, status: 0, message: NETWORK_MESSAGE };
     }
     const data = await readJson(response);
+    if (signal?.aborted) return { ok: false, status: 0, aborted: true, message: "" }; // cancelled while the answer was read
     if (response.ok) {
       if (data === null || !accept(data)) {
         console.error(`JustChess: ${method} ${path} answered with an unexpected body`);
