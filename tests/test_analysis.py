@@ -71,12 +71,13 @@ def hanging(warning: BlunderWarning | None) -> tuple:
 
 def test_fools_mate_setup_g4_allows_qh4_mate() -> None:
     warning = judge(FOOLS_MATE_SETUP, "g2g4")
-    assert warning == BlunderWarning(MATE_IN_ONE, "g4", mate="Qh4#")
-    assert warning.to_dict() == {"kind": "mate_in_one", "move": "g4", "mate": "Qh4#"}
+    assert warning == BlunderWarning(MATE_IN_ONE, "g4", mate="Qh4#", reply={"from": "d8", "to": "h4"})
+    assert warning.to_dict() == {"kind": "mate_in_one", "move": "g4", "mate": "Qh4#",
+                                 "reply": {"from": "d8", "to": "h4"}}
 
 
 def test_leaving_the_back_rank_allows_mate_but_a_quiet_move_does_not() -> None:
-    assert judge(BACK_RANK, "d1d7") == BlunderWarning(MATE_IN_ONE, "Rd7", mate="Re1#")
+    assert judge(BACK_RANK, "d1d7") == BlunderWarning(MATE_IN_ONE, "Rd7", mate="Re1#", reply={"from": "e8", "to": "e1"})
     assert judge(BACK_RANK, "h2h3") is None
 
 
@@ -147,13 +148,14 @@ def test_when_the_mate_warning_is_dropped_the_hanging_warning_is_still_reported(
 
 
 def test_an_exhausted_budget_keeps_the_warning() -> None:
-    assert judge(EVERY_MOVE_ALLOWS_MATE, "g3h5", budget_ms=0) == BlunderWarning(MATE_IN_ONE, "Nh5", mate="Qbf5#")
+    assert judge(EVERY_MOVE_ALLOWS_MATE, "g3h5", budget_ms=0) == BlunderWarning(MATE_IN_ONE, "Nh5", mate="Qbf5#",
+                                                                                    reply={"from": "b5", "to": "f5"})
 
 
 # --- BR1.5 priority ---------------------------------------------------------
 
 def test_mate_takes_priority_over_a_hanging_piece() -> None:
-    assert judge(MATE_AND_HANGING, "d1d7") == BlunderWarning(MATE_IN_ONE, "Rd7", mate="Re1#")
+    assert judge(MATE_AND_HANGING, "d1d7") == BlunderWarning(MATE_IN_ONE, "Rd7", mate="Re1#", reply={"from": "e8", "to": "e1"})
 
 
 def test_the_most_valuable_hanging_piece_is_reported() -> None:

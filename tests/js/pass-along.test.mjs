@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 import {
   JOINER_TEXT,
+  OFFLINE_SUB,
   TAKEOVER_TEXT,
   takeoverBannerText,
   takeoverChoices,
@@ -200,4 +201,12 @@ test("takeover: an accepted status carries the seat it gave", () => {
   assert.deepEqual([state.phase, state.slot], ["accepted", "A"]);
   state = joinerReduce(initialJoinerState(), { type: "status", status: "declined" });
   assert.deepEqual([state.phase, state.slot], ["declined", null]);
+});
+
+test("pass-along plays on without a connection: the board stays usable and the words say so", () => {
+  const view = viewModel(BASE, { connection: "reconnecting", offline: true });
+  assert.deepEqual([view.board.interactive, view.dimmed, view.status.text, view.status.sub], [true, false, "Pass-along: Black to move", OFFLINE_SUB]);
+  assert.equal(viewModel({ ...BASE, check: true }, { offline: true }).status.sub, `Black is in check. ${OFFLINE_SUB}`);
+  const online = viewModel({ ...BASE, mode: "online", turn: "white" }, { connection: "reconnecting" });
+  assert.deepEqual([online.board.interactive, online.dimmed], [false, true]);
 });

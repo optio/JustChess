@@ -36,7 +36,7 @@
  *
  * Blunder warnings (U4): at start-up the beforeMove hook is set to
  * createBlunderHook (blunder.js) with the blunder dialog
- * (screens/blunder-dialog.js). A refused check is applied with
+ * (screens/blunder-tip.js). A refused check is applied with
  * room-flow's applyRefusal: the board slides back, a 409 snapshot goes through
  * handleAnswer like a 409 move answer, and a message goes to the flash line.
  * Every newer snapshot is offered to the dialog (it closes when the position
@@ -111,9 +111,9 @@
  */
 
 import { NETWORK_MESSAGE, createApi, normalizeCode, INVALID_CODE_MESSAGE } from "./api.js";
-import { callSafely, hooks, setHook } from "./hooks.js";
+import { callSafely, hooks, runBeforeMove, setHook } from "./hooks.js";
 import { createLive, socketUrl } from "./live.js";
-import { createBlunderHook } from "./blunder.js";
+import { createBlunderHook, dangerOf } from "./blunder.js";
 import { createNotifications } from "./notifications.js";
 import { actionAnswer, applyRefusal, enterRoom, settleRequest, submitMove } from "./room-flow.js";
 import { nextRetry, readChoice, shouldResume, writeChoice } from "./computer.js";
@@ -121,6 +121,10 @@ import { clientGameplay, loadFromDocument } from "./gameplay.js";
 import { JOINER_TEXT, createJoinerPoller, refusalKind, waitingText } from "./pass-along.js";
 import { initialState, reduce } from "./screen-state.js";
 import { createRequestStore, createSeatStore, parseContinueFragment, safeStorage } from "./seat-store.js";
+import { check as checkHere, covers } from "./local/local-game.js";
+import { createLocalPlay, isLocalCode } from "./local/local-play.js";
+import { sansOf } from "./local/rules.js";
+import { keepOffline } from "./offline.js";
 import { createLessonsApi } from "./training/lessons-api.js";
 import { mountTrainer } from "./training/trainer.js";
 import { mountHub } from "./training/hub.js";
@@ -135,13 +139,15 @@ import { chooseShareMethod, continueUrl, copyText, inviteUrl, shareLink } from "
 import { createPlayerIdentity, mountPlayerFooter, recoveryFragment } from "./player-identity.js";
 import { createShareDialog } from "./share-dialog.js";
 import { announcement, viewModel, winnerOf } from "./view-model.js";
-import { createBlunderDialog } from "./screens/blunder-dialog.js";
+import { createBlunderTip } from "./screens/blunder-tip.js";
 import { createGameScreen } from "./screens/game.js";
 import { renderLobby } from "./screens/lobby.js";
 import { playWinSequence } from "./screens/win-sequence.js";
 
 export const CREATE_FAILED = "Could not create a room. Try again.";
 export const SEAT_REFUSED = "This isn't your seat"; // same text as room-flow.js and U1
+export const NEEDS_INTERNET = "This needs an internet connection. The game itself goes on without it.";
+const LOCAL_HASH = "#pass-along=";
 const LOBBY_TITLE = "JustChess — Play a friend. Play the computer. Get better.";
 const LEARN_TITLE = "Learn an opening — JustChess";
 const HUB_TITLE = "Train — JustChess";
@@ -203,16 +209,26 @@ export function startApp({
   }));
 
   // U4: blunder warnings. The hook checks each move with POST /check-move
-  // (the seat token is bound here) and asks through the dialog.
-  const blunderDialog = createBlunderDialog(doc.body, { doc });
+  // (the seat token is bound here) and asks through the tip beside the board,
+  // with the danger drawn on the board while the tip is open.
+  const blunderTip = createBlunderTip({ doc });
   setHook("beforeMove", createBlunderHook({
-    api: { checkMove: (code, uci, version, options) => api.checkMove(code, roomToken, uci, version, options) },
+    // Pass-along is checked on this device, so it needs no connection and no waiting.
+    api: { checkMove: async (code, uci, version, options) => (covers(state.snapshot)
+      ? { ok: true, status: 200, data: checkHere(state.snapshot, uci) }
+      : api.checkMove(code, roomToken, uci, version, options)) },
     settings,
-    openDialog: (text, { uci, snapshot }) => blunderDialog.open(text, {
-      version: snapshot.version,
-      game: snapshot.game,
-      returnFocus: () => focusSquare(uci.slice(0, 2)),
-    }),
+    openDialog: (text, { uci, snapshot, warning }) => {
+      const game = screen && screen.kind === "game" ? screen.ui : null;
+      const answer = blunderTip.open(text, {
+        version: snapshot.version,
+        game: snapshot.game,
+        returnFocus: () => focusSquare(uci.slice(0, 2)),
+      });
+      // Across one device, a tip about the far player's move faces that player.
+      game?.showDanger(dangerOf(warning), { far: snapshot.mode === "pass_along" && snapshot.turn !== snapshot.colour });
+      return answer.finally(() => game?.showDanger(null));
+    },
   }));
 
   let playerReady = Promise.resolve(); // the player check started at the end of startApp
@@ -233,6 +249,18 @@ export function startApp({
   // 2026-11-26 saved positions: the watch panel's pace, pause and the computer's best line (FR7.1, FR7.2).
   let watchUi = freshWatchUi();
   const choiceStorage = safeStorage();
+  // 2026-12-26: pass-along is played on this device and sent to the server when it can be reached.
+  const localPlay = createLocalPlay({
+    api,
+    seats,
+    storage: safeStorage(),
+    timers: { setTimeout: (...args) => win.setTimeout(...args), clearTimeout: (id) => win.clearTimeout(id) },
+    onSnapshot: (code, snapshot) => { if (code === state.code) dispatch({ type: "snapshot", snapshot }); },
+    onRefused: (code, answer) => { if (code === state.code) handleAnswer(answer); },
+    onConflict: (code) => { if (code === state.code) dispatch({ type: "notice", notice: { key: "playedElsewhere" } }); },
+    onRoom: localGameGotRoom,
+    onChange: (code) => { if (code === state.code) redrawGame(); else refreshLobbyGames(); },
+  });
 
   function freshWatchUi() {
     return { paused: false, timer: null, calling: false, line: null, lineKey: null, lineCalling: false };
@@ -346,6 +374,7 @@ export function startApp({
         onJoin: joinByCode,
         onLearn: openLearn,
         onOpenGame: joinByCode,
+        onPlayOffline: openOfflineGame,
         games: { api, seats, win, doc, memory: yourGamesMemory },
         labels: settings.get("labels"),
       });
@@ -353,9 +382,9 @@ export function startApp({
         settings,
         notificationsHook: hooks.notifications,
         onMove,
-        onClaimDraw: () => seatAction((code, token) => api.claimDraw(code, token)),
+        onClaimDraw: () => playHere("claimDraw") || seatAction((code, token) => api.claimDraw(code, token)),
         onClaimWin: () => seatAction((code, token) => api.claimWin(code, token)),
-        onPlayAgain: () => seatAction((code, token) => api.rematch(code, token)),
+        onPlayAgain: () => playHere("playAgain") || seatAction((code, token) => api.rematch(code, token)),
         onEnterPassAlong: () => seatAction((code, token) => api.setMode(code, token, "pass_along")),
         onLeavePassAlong: () => seatAction((code, token) => api.setMode(code, token, "waiting")),
         // "Play the computer": the difficulty comes from the dialog and is remembered for next time.
@@ -403,6 +432,7 @@ export function startApp({
         onStartNew: startGame,
         onContinueLink: makeContinueLink,
         onCopy: (text) => copyText(text, { navigator: win.navigator }),
+        blunderTip,
         lessonsMount: (element) => callSafely("lessonsMount", element, { getSnapshot: () => state.snapshot }),
       });
     if (kind === "game") notify.attachBanner(ui.notifyBanner);
@@ -410,7 +440,7 @@ export function startApp({
     return ui;
   }
 
-  /** Focus one board square (the blunder dialog returns focus to the move's from-square). */
+  /** Focus one board square (the blunder tip returns focus to the move's from-square). */
   function focusSquare(square) {
     const game = screen && screen.kind === "game" ? screen.ui : null;
     const button = game ? game.boardRoot.querySelector(`button.sq[data-square="${square}"]`) : null;
@@ -429,6 +459,7 @@ export function startApp({
       takeover: takeover ? { phase: takeover.phase } : null,
       watchPaused: watchUi.paused,
       bestLine: watchUi.line,
+      offline: win.navigator.onLine === false || localPlay.isWaiting(state.code),
     });
   }
 
@@ -450,7 +481,7 @@ export function startApp({
 
   function drawGame(game) {
     const view = currentView();
-    game.render(view, { endPhase, reconnecting: state.connection === "reconnecting" });
+    game.render(view, { endPhase });
     return view;
   }
 
@@ -473,10 +504,10 @@ export function startApp({
   function renderRoom(previous) {
     const game = showScreen("game");
     topbar?.classList.add("is-room");
-    roomBar.hidden = false;
+    roomBar.hidden = isLocalCode(state.code); // no room yet: nothing to share
     roomCode.textContent = state.code;
     roomCode.setAttribute("aria-label", `Room code ${state.code}`);
-    doc.title = `Room ${state.code} — JustChess`;
+    doc.title = isLocalCode(state.code) ? "Pass-along — JustChess" : `Room ${state.code} — JustChess`;
     // P2 U4: nobody to invite against the computer, unless it only stands in for a friend.
     shareButton.hidden = Boolean(state.snapshot && state.snapshot.mode === "computer" && !state.snapshot.standIn);
     if (!state.snapshot) {
@@ -499,7 +530,7 @@ export function startApp({
     if (sequence) startEnd(game, view, sequence === "instant");
     if (snapshotChanged) {
       if (shareDialog.isOpen) shareDialog.open(shareDialogState()); // e.g. the opponent joined: refresh the text
-      blunderDialog.supersede(state.snapshot);
+      blunderTip.supersede(state.snapshot);
       announce(announcement(previous.snapshot, state.snapshot, viewerColour()));
       if (view.yourMove && !wasYourMove) game.showBanner(true);
       if (state.transition === "newGame") game.focusBoard();
@@ -518,6 +549,12 @@ export function startApp({
     shareDialog.close();
     doc.title = LOBBY_TITLE;
     lobby.update({ error: state.lobby.error, code: state.lobby.code });
+  }
+
+  /** A snapshot from the server: pass-along moves made here and not sent yet stay on the board. */
+  function receive(snapshot) {
+    const shown = localPlay.take(snapshot);
+    if (shown) dispatch({ type: "snapshot", snapshot: shown });
   }
 
   function dispatch(event) {
@@ -652,7 +689,7 @@ export function startApp({
     shareButton.hidden = false;
     stopJoiner();
     stopTakeover();
-    blunderDialog.close();
+    blunderTip.close();
     if (live) live.close();
     live = null;
     roomToken = null;
@@ -667,17 +704,22 @@ export function startApp({
       url: socketUrl(win.location, code),
       token,
       WebSocketImpl,
-      onState: (snapshot) => dispatch({ type: "snapshot", snapshot }),
+      onState: receive,
       onSeatMoved: () => {
         if (roomToken === null) return; // already watching (this device handed its seat over)
         seats.remove(code);
+        localPlay.forget(code);
         roomToken = null;
         notify.setSeat(null);
         dispatch(handingOver ? { type: "seatMoved", notice: "handedOver" } : { type: "seatMoved" });
       },
-      onConnection: (value) => dispatch({ type: "connection", value }),
+      onConnection: (value) => {
+        dispatch({ type: "connection", value });
+        if (value === "open") localPlay.wake();
+      },
       onNotFound: () => {
         seats.remove(code);
+        localPlay.forget(code);
         dispatch({ type: "notFound" });
       },
       onComputer: ({ state: computerState, queuePosition }) => {
@@ -719,6 +761,17 @@ export function startApp({
     if (win.location.hash) win.history.replaceState(null, "", `/r/${code}`);
     dispatch({ type: "route", code });
 
+    // A pass-along game kept on this device shows at once, also without a connection.
+    const kept = created || continueToken ? null : localPlay.get(code);
+    const keptSeat = kept ? seats.get(code) : null;
+    if (keptSeat) {
+      roomToken = keptSeat.token;
+      dispatch({ type: "joined", slot: keptSeat.slot });
+      dispatch({ type: "snapshot", snapshot: kept });
+      await playerReady;
+      if (generation !== roomGeneration) return;
+    }
+
     const entered = await enterRoom({
       api,
       seats,
@@ -729,9 +782,9 @@ export function startApp({
       notify: (notice) => dispatch({ type: "notice", notice }),
       requests,
     });
+    if (entered.kind === "stale") return;
+    if (entered.kind !== "joined" && entered.kind !== "failed") localPlay.forget(code); // no seat here any more
     switch (entered.kind) {
-      case "stale":
-        return;
       case "request": // P2 U3 W2: a pass-along room; wait for the creator's answer
         startJoiner(code, entered.requestToken, generation, entered.colour);
         return;
@@ -742,6 +795,7 @@ export function startApp({
         dispatch(entered.message ? { type: "notFound", message: entered.message } : { type: "notFound" });
         return;
       case "failed":
+        if (keptSeat) return connectLive(code, keptSeat.token, generation); // play on; the socket keeps trying
         dispatch({ type: "joinFailed", message: entered.message });
         return;
       case "full":
@@ -758,16 +812,81 @@ export function startApp({
 
     const read = await api.state(code, roomToken);
     if (generation !== roomGeneration) return;
-    if (read.ok) dispatch({ type: "snapshot", snapshot: read.data });
+    if (read.ok) receive(read.data);
     else if (read.status === 404) return dispatch({ type: "notFound" });
     // any other failure: the socket's first state message brings the snapshot
     connectLive(code, roomToken, generation);
   }
 
+  // --- pass-along without internet (2026-12-26; local/local-play.js) ----------------
+
+  /** A game that has no room on the server yet; its address is the lobby's with a fragment. */
+  function openLocalGame(code) {
+    closeRoom();
+    dispatch({ type: "route", code });
+    dispatch({ type: "joined", slot: "A" });
+    dispatch({ type: "snapshot", snapshot: localPlay.get(code) });
+    localPlay.wake();
+  }
+
+  /** From the lobby without a connection: a new game (code null), or one played here before. */
+  function openOfflineGame(code) {
+    const target = code || localPlay.start().code;
+    if (!isLocalCode(target)) return joinByCode(target);
+    win.history.pushState(null, "", `/${LOCAL_HASH}${target}`);
+    return openLocalGame(target);
+  }
+
+  /** The server was reached: the game now has a room, and goes on in it without a break. */
+  function localGameGotRoom(from, to, token) {
+    if (state.code !== from) return refreshLobbyGames();
+    roomToken = token;
+    win.history.replaceState(null, "", `/r/${to}`);
+    dispatch({ type: "renamed", code: to });
+    notify.setSeat({ code: to, token, slot: "A" });
+    connectLive(to, token, roomGeneration);
+  }
+
+  /** Claim a draw or play again on this device; false when this is not a pass-along game. */
+  function playHere(action, ...args) {
+    if (!covers(state.snapshot) || !localPlay.get(state.code)) return false;
+    try {
+      dispatch({ type: "snapshot", snapshot: localPlay[action](state.code, ...args) });
+      return true;
+    } catch (error) {
+      console.error(`JustChess: ${action} could not be done on this device`, error);
+      return false;
+    }
+  }
+
+  /** What only the server can do waits for the moves made here; without a connection it says so. */
+  async function serverHasGame() {
+    if (!localPlay.get(state.code) || await localPlay.flush(state.code)) return true;
+    if (screen && screen.kind === "game") screen.ui.flash(NEEDS_INTERNET);
+    return false;
+  }
+
+  function showOfflineOffer() {
+    if (!screen || screen.kind !== "lobby") return;
+    const unsent = localPlay.unsent().map(({ code, snapshot }) => ({ code, moves: sansOf(snapshot.moveList).length }));
+    screen.ui.showOffline(win.navigator.onLine === false ? { unsent } : null);
+  }
+
+  win.addEventListener("online", () => {
+    localPlay.wake();
+    showOfflineOffer();
+    redrawGame();
+  });
+  win.addEventListener("offline", () => {
+    showOfflineOffer();
+    redrawGame();
+  });
+
   function goLobby({ error = null, code = "" } = {}) {
     closeRoom();
     dispatch({ type: "route" });
     if (error) dispatch({ type: "lobbyError", message: error, code });
+    showOfflineOffer();
   }
 
   /** Force the lobby's "Your games" list to refresh (used when coming back to the lobby). */
@@ -845,6 +964,11 @@ export function startApp({
     const learn = LEARN_PATH.exec(path);
     if (learn) return showLearn(learnId(learn[1]));
     const match = /^\/r\/([^/]+)\/?$/.exec(path);
+    if (!match && win.location.hash.startsWith(LOCAL_HASH)) {
+      const code = win.location.hash.slice(LOCAL_HASH.length);
+      if (isLocalCode(code) && localPlay.get(code)) return openLocalGame(code);
+      win.history.replaceState(null, "", "/"); // it got its room meanwhile: it is in "Your games"
+    }
     if (!match) return goLobby();
     let raw;
     try {
@@ -860,12 +984,14 @@ export function startApp({
 
   async function startGame() {
     const lobby = screen && screen.kind === "lobby" ? screen.ui : null;
+    if (win.navigator.onLine === false) return showOfflineOffer();
     if (lobby) lobby.setBusy(true);
     await playerReady; // the new seat is attached to this player (issue #7: the lobby can show first)
     const created = await api.createRoom();
     if (lobby) lobby.setBusy(false);
     if (!created.ok) {
-      if (lobby) lobby.showStartError(CREATE_FAILED);
+      if (lobby && created.status === 0) lobby.showOffline({ unsent: localPlay.unsent().map(({ code, snapshot }) => ({ code, moves: sansOf(snapshot.moveList).length })) });
+      else if (lobby) lobby.showStartError(CREATE_FAILED);
       else if (screen && screen.kind === "game") screen.ui.flash(CREATE_FAILED);
       return;
     }
@@ -876,7 +1002,7 @@ export function startApp({
   }
 
   async function joinByCode(code) {
-    await playerReady; // as startGame: join as this player
+    if (!localPlay.get(code)) await playerReady; // as startGame: join as this player
     win.history.pushState(null, "", `/r/${code}`);
     openRoom(code);
   }
@@ -943,7 +1069,7 @@ export function startApp({
 
   /** FR1: save this game's current position for the player; the screen shows the notice. */
   async function savePosition() {
-    if (!state.code || !roomToken) return null;
+    if (!state.snapshot || !(await serverHasGame()) || !roomToken) return null;
     const answer = await api.savePosition(state.code, roomToken);
     return answer.ok ? { ok: true } : { ok: false, message: answer.message };
   }
@@ -1025,7 +1151,7 @@ export function startApp({
 
   /** A seat action that needs the snapshot's version (takeback, resign). */
   async function versionedAction(request) {
-    if (!state.snapshot) return;
+    if (!state.snapshot || !(await serverHasGame())) return;
     const version = state.snapshot.version;
     await seatAction((code, token) => request(code, token, version));
   }
@@ -1067,7 +1193,7 @@ export function startApp({
   /** Apply an action's answer (room-flow.js decides): a snapshot, the seat lost, the room gone, or the message. */
   function handleAnswer(answer) {
     const outcome = actionAnswer(answer, { seats, live, code: state.code });
-    if (outcome.snapshot) dispatch({ type: "snapshot", snapshot: outcome.snapshot });
+    if (outcome.snapshot) receive(outcome.snapshot);
     if (outcome.seatLost) {
       roomToken = null;
       notify.setSeat(null);
@@ -1082,8 +1208,9 @@ export function startApp({
   }
 
   async function seatAction(request) {
-    if (!state.code || !roomToken) return;
+    if (!state.code) return;
     const generation = roomGeneration;
+    if (!(await serverHasGame()) || generation !== roomGeneration || !roomToken) return;
     const answer = await request(state.code, roomToken);
     if (generation !== roomGeneration) return;
     handleAnswer(answer);
@@ -1093,10 +1220,11 @@ export function startApp({
     const game = screen && screen.kind === "game" ? screen.ui : null;
     const snapshot = state.snapshot;
     const generation = roomGeneration;
-    if (!game || !snapshot || !roomToken) {
+    if (!game || !snapshot || (!roomToken && !isLocalCode(state.code))) {
       if (game) game.board.reject();
       return;
     }
+    if (covers(snapshot) && localPlay.get(state.code)) return moveHere(game, uci, snapshot);
     try {
       const result = await submitMove({
         api, code: state.code, token: roomToken, uci, snapshot, isCurrent: () => generation === roomGeneration,
@@ -1120,7 +1248,17 @@ export function startApp({
     }
   }
 
+  /** Pass-along: check, then play the move on this device; it is sent to the server from there. */
+  async function moveHere(game, uci, snapshot) {
+    const generation = roomGeneration;
+    const verdict = await runBeforeMove(uci, snapshot);
+    if (generation !== roomGeneration) return;
+    if (!verdict.allowed) applyRefusal({ message: verdict.message }, { board: game.board, flash: (message) => game.flash(message) });
+    else if (state.snapshot.game !== snapshot.game || state.snapshot.fen !== snapshot.fen || !playHere("play", uci)) game.board.reject();
+  }
+
   async function makeContinueLink() {
+    if (covers(state.snapshot) && !(await serverHasGame())) return { ok: false, message: NEEDS_INTERNET };
     if (!state.code || !roomToken) return { ok: false, message: "Only a seated player can make a continue link." };
     const answer = await api.continueLink(state.code, roomToken);
     if (answer.ok && answer.data && typeof answer.data.continueToken === "string") {
@@ -1185,13 +1323,21 @@ export function startApp({
   const recovery = recoveryFragment(win.location.hash) || (win.location.hash.startsWith("#player=") ? "invalid" : null);
   if (win.location.hash.startsWith("#player=")) win.history.replaceState(null, "", win.location.pathname + win.location.search);
   playerReady = player.init(recovery).finally(() => playerFooter.render());
-  if (!recovery && win.location.pathname === "/") {
+  const roomPath = /^\/r\/([^/]+)\/?$/.exec(win.location.pathname);
+  keepOffline(win); // the pages open without internet from now on
+  if (!recovery && (win.location.pathname === "/" || (roomPath && localPlay.get(roomPath[1])))) {
     // Issue #7: the lobby shows at once; the player check (which can add this player's games
     // from other devices) finishes in the background, then "Your games" refreshes.
     route();
-    playerReady.finally(() => refreshLobbyGames());
+    playerReady.finally(() => {
+      refreshLobbyGames();
+      localPlay.wake();
+    });
   } else {
-    playerReady.finally(() => route()); // rooms, trainers and recovery need the player first
+    playerReady.finally(() => {
+      route();
+      localPlay.wake();
+    }); // rooms, trainers and recovery need the player first
   }
 
   return {

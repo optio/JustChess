@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { CANCEL_LABEL, MATE_TITLE, createBlunderHook, dialogText, isCheckResult, moveWords } from "../../static/js/blunder.js";
+import { CANCEL_LABEL, MATE_TITLE, createBlunderHook, dangerOf, dialogText, isCheckResult, moveWords } from "../../static/js/blunder.js";
 
 const SNAPSHOT = Object.freeze({ code: "K7Q2PX", version: 4, turn: "white", colour: "white", status: "playing" });
 const MATE = Object.freeze({ kind: "mate_in_one", move: "g4", mate: "Qh4#" });
@@ -174,4 +174,11 @@ test("a malformed 200, a throwing settings read or a broken dialog all go ahead;
   const rejecting = makeHook({ answer: () => Promise.reject(new Error("fetch blew up")) });
   assert.equal(await rejecting.hook("g2g4", SNAPSHOT), true);
   assert.equal(await rejecting.hook("g2g4", null), true, "no snapshot: go ahead");
+});
+
+test("the danger to draw is the capture, or the mating move aimed at the king", () => {
+  assert.deepEqual(dangerOf(HANGING), { from: "b2", to: "a3", king: false });
+  assert.deepEqual(dangerOf({ ...MATE, reply: { from: "d8", to: "h4" } }), { from: "d8", to: "h4", king: true });
+  assert.equal(dangerOf(MATE), null, "a server that names no squares yet");
+  assert.equal(dangerOf(null), null);
 });

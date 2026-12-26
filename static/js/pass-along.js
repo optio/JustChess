@@ -55,6 +55,8 @@ export const JOINER_TEXT = Object.freeze({
 });
 
 export const PASS_ALONG_SUB = "Hand the device over after each move. The invite link still works.";
+/** 2026-12-26: no connection; the game goes on here (local/local-play.js). */
+export const OFFLINE_SUB = "No internet connection. Just play on: the game is saved on this device.";
 export const PRACTICE_NOTE = "Practice game: the room score changes only once a friend joins.";
 export const STAND_IN_NOTE = "The computer plays until your friend opens the invite link, then they take over from this position. The room score starts counting then.";
 export const PRACTICE_OVER = "Practice game over";

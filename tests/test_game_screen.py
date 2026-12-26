@@ -41,7 +41,7 @@ U5 additions:
 
 U4 additions:
 
-* ``blunder.js`` and ``screens/blunder-dialog.js`` are reached from the shell.
+* ``blunder.js`` and ``screens/blunder-tip.js`` are reached from the shell.
 * ``test_two_player_browser_game`` turns "Warn me before blunders" off for
   White, so g4 in Fool's mate is sent with no dialog.
 * ``test_blunder_dialog_browser_run``: after 1.f3 e5, White's g4 opens the
@@ -157,7 +157,8 @@ def test_every_asset_and_module_import_resolves(client: TestClient) -> None:
                    "screens/lobby", "screens/game", "screens/overlay", "screens/win-sequence",
                    "board/board", "settings", "settings-panel", "room-flow",
                    "training/trainer", "training/trainer-state", "training/arrow", "training/lessons-api",
-                   "blunder", "screens/blunder-dialog", "notifications", "notify-core",
+                   "blunder", "screens/blunder-tip", "board/move-marks", "local/rules", "local/local-game",
+                   "local/local-play", "local/blunder-check", "offline", "vendor/chess", "notifications", "notify-core",
                    "training/hub", "training/hub-tabs", "training/puzzle", "training/puzzle-state",
                    "training/trainer-progress"):
         assert f"/static/js/{module}.js" in reached, f"{module}.js is not reached from the shell"
@@ -356,7 +357,14 @@ class Page:
 
 
 STATUS = "(document.querySelector('[data-testid=status-text]')?.textContent || '')"  # parenthesised: === binds tighter than ||
-DIALOG_HIDDEN = "document.querySelector('[data-testid=blunder-scrim]').hidden"
+TIP_CLEAR_OF_BOARD = ("(() => { const t = document.querySelector('[data-testid=blunder-tip]').getBoundingClientRect();"
+                      " const b = document.querySelector('[data-testid=board]').getBoundingClientRect();"
+                      " return t.width > 0 && t.top >= 0 && t.bottom <= innerHeight + 1"
+                      " && (t.top >= b.bottom || t.bottom <= b.top || t.left >= b.right || t.right <= b.left); })()")
+DANGER = ("(() => { const at = (name) => document.querySelector(`button.sq.${name}`)?.dataset.square || null;"
+          " return {arrow: document.querySelector('[data-testid=danger-arrow]').getAttribute('data-move'),"
+          " from: at('is-danger-from'), at: at('is-danger')}; })()")
+DIALOG_HIDDEN = "document.querySelector('[data-testid=blunder-tip]').hidden"
 PIECE_ON = "(document.querySelector('[data-testid=board-square-{square}] img.piece:not(.piece-ghost)')?.dataset.shown || '')"
 
 
@@ -503,7 +511,7 @@ def test_two_player_browser_game(live_server: str, browser: Cdp) -> None:
 
 
 def test_blunder_dialog_browser_run(live_server: str, browser: Cdp) -> None:
-    """U4: after 1.f3 e5, White's g4 opens the dialog; Escape cancels, "Play g4 anyway" sends it."""
+    """U4: after 1.f3 e5, White's g4 opens the tip; Escape cancels, "Play g4 anyway" sends it."""
     white = Page(browser, "player A (desktop 1280 px)")
     black = Page(browser, "player B (phone 390 px)", viewport=(390, 844, True))
     white.go(live_server + "/")
@@ -522,16 +530,19 @@ def test_blunder_dialog_browser_run(live_server: str, browser: Cdp) -> None:
     # g4 allows Qh4#: the dialog asks first, with focus on the safe default
     white.move("g2g4")
     white.wait(f"!{DIALOG_HIDDEN}", what="the blunder dialog")
-    dialog = white.js("(() => { const d = document.querySelector('[data-testid=blunder-dialog]');"
+    dialog = white.js("(() => { const d = document.querySelector('[data-testid=blunder-tip]');"
                       " return {role: d.getAttribute('role'), modal: d.getAttribute('aria-modal'),"
                       " title: document.getElementById(d.getAttribute('aria-labelledby')).textContent,"
                       " body: document.getElementById(d.getAttribute('aria-describedby')).textContent,"
                       " confirm: document.querySelector('[data-testid=blunder-confirm]').textContent,"
                       " focused: document.activeElement.dataset.testid,"
                       " height: document.querySelector('[data-testid=blunder-cancel]').getBoundingClientRect().height}; })()")
-    assert dialog == {"role": "alertdialog", "modal": "true", "title": "This allows checkmate", "body": "Black can play Qh4#.",
+    assert dialog == {"role": "alertdialog", "modal": None, "title": "This allows checkmate", "body": "Black can play Qh4#.",
                       "confirm": "Play g4 anyway", "focused": "blunder-cancel", "height": dialog["height"]}, dialog
     assert dialog["height"] >= 44
+    # 2026-12-26: a tip beside the board, not over it, with the mating move and the king marked on the board
+    assert white.js(TIP_CLEAR_OF_BOARD), "the tip covers the board"
+    assert white.js(DANGER) == {"arrow": "d8h4", "from": "d8", "at": "e1"}
 
     # Escape cancels: the pawn slides back to g2, focus returns to it, nothing was sent
     white.cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape",
@@ -539,6 +550,7 @@ def test_blunder_dialog_browser_run(live_server: str, browser: Cdp) -> None:
     white.cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape",
                                               "windowsVirtualKeyCode": 27}, session=white.session)
     white.wait(DIALOG_HIDDEN, what="the dialog closing on Escape")
+    white.wait(f"{DANGER}.at === null && {DANGER}.arrow === null", what="the danger marks going away")
     white.wait(f"{PIECE_ON.format(square='g2')} === 'P' && {PIECE_ON.format(square='g4')} === ''", what="the pawn back on g2")
     assert white.js("document.activeElement?.dataset.square") == "g2", "focus returns to the from-square"
     assert white.status() == "Your move"

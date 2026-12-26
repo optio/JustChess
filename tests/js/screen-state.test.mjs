@@ -138,3 +138,10 @@ test("a new game during the win sequence restarts cleanly, and not found from a 
   const typed = reduce(reduce(socketGone, { type: "lobbyError", message: "Room code must be 6 letters or digits", code: "AB" }), { type: "route" });
   assert.equal(typed.view, "lobby");
 });
+
+test("a game started without internet keeps its place when it gets its room", () => {
+  const local = run([{ type: "route", code: "LOCAL-1" }, { type: "joined", slot: "A" }, { type: "snapshot", snapshot: snap({ code: "LOCAL-1", version: 3 }) }]);
+  const renamed = reduce(local, { type: "renamed", code: "ABC123" });
+  assert.deepEqual([renamed.view, renamed.code, renamed.snapshot.code, renamed.snapshot.version], [local.view, "ABC123", "ABC123", 3]);
+  assert.equal(reduce(renamed, { type: "snapshot", snapshot: snap({ version: 5 }) }).snapshot.version, 5);
+});

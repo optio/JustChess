@@ -101,7 +101,8 @@ def test_a_clean_move_has_no_warning(client: TestClient) -> None:
 
 def test_a_mate_allowing_move_gives_mate_in_one(client: TestClient) -> None:
     room = Room(client).play(FOOLS_MATE_SETUP)
-    assert ok(room.check("g2g4")) == {"warning": {"kind": "mate_in_one", "move": "g4", "mate": "Qh4#"},
+    assert ok(room.check("g2g4")) == {"warning": {"kind": "mate_in_one", "move": "g4", "mate": "Qh4#",
+                                                         "reply": {"from": "d8", "to": "h4"}},
                                       "san": "g4", "version": room.version}
 
 

@@ -45,6 +45,8 @@ import { INVALID_CODE_MESSAGE, normalizeCode } from "../api.js";
 import { clientGameplay } from "../gameplay.js";
 import { filterAndSort, reconcile, rowModel, seatsToSend, staleRowModel } from "../your-games.js";
 
+/** 2026-12-26: what the lobby offers while there is no connection (app.js offlineOffer). */
+export const OFFLINE_TEXT = "No internet connection. You can still play pass-along: two people, one device.";
 export const HEADLINE = "Play a friend. Play the computer. Get better.";
 export const LOADING_TEXT = "Loading your games…";
 export const EMPTY_TEXT = "No games yet. Start one above to play a friend or the computer.";
@@ -206,7 +208,7 @@ function createYourGames({ api, seats, now = Date.now, win = window, doc = docum
   };
 }
 
-export function renderLobby(container, { onStart, onJoin, onLearn = null, onOpenGame = null, games = null, labels = "inside" } = {}) {
+export function renderLobby(container, { onStart, onJoin, onLearn = null, onOpenGame = null, onPlayOffline = null, games = null, labels = "inside" } = {}) {
   if (!(container instanceof Element)) throw new TypeError("renderLobby needs a container element");
   if (typeof onStart !== "function" || typeof onJoin !== "function") throw new TypeError("renderLobby needs onStart and onJoin");
   void labels; // kept for the settings sheet; the lobby no longer draws a board
@@ -245,7 +247,9 @@ export function renderLobby(container, { onStart, onJoin, onLearn = null, onOpen
   const codeError = make("p", { className: "field-error", id: "room-code-error", "aria-live": "polite", "data-testid": "room-code-error" });
   row.append(input, join);
   form.append(label, row, codeError);
-  text.append(title, lede, actions, startError, form);
+  const offline = make("div", { className: "lobby-offline", role: "status", "data-testid": "lobby-offline" });
+  offline.hidden = true;
+  text.append(title, lede, actions, startError, offline, form);
   root.append(text);
   container.append(root);
   const yourGames = games ? createYourGames(games, onOpenGame) : null;
@@ -300,6 +304,20 @@ export function renderLobby(container, { onStart, onJoin, onLearn = null, onOpen
       start.textContent = busy ? "Starting…" : "Start a game";
       start.classList.toggle("is-busy", Boolean(busy));
       start.toggleAttribute("aria-busy", Boolean(busy));
+    },
+    /** No connection (offer: { unsent: [{ code, moves }] }) or null: back online. */
+    showOffline(offer) {
+      offline.hidden = !offer;
+      if (!offer) return offline.replaceChildren();
+      const button = (code, label, testid) => {
+        const made = make("button", { className: `btn ${code ? "btn-secondary" : "btn-primary"}`, type: "button", "data-testid": testid }, label);
+        made.addEventListener("click", () => onPlayOffline?.(code));
+        return made;
+      };
+      const buttons = make("div", { className: "lobby-actions" });
+      buttons.append(button(null, "Play pass-along", "offline-start"), ...offer.unsent.map(({ code, moves }) => (
+        button(code, `Continue your game (${moves === 1 ? "1 move" : `${moves} moves`})`, "offline-continue"))));
+      offline.replaceChildren(make("p", {}, OFFLINE_TEXT), buttons);
     },
     showStartError(message) {
       startError.textContent = message || "";

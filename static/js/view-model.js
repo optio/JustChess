@@ -53,7 +53,7 @@
  */
 
 import { controlsFor as computerControls, opponentLabel, scoreLine, statusText as computerStatusText } from "./computer.js";
-import { PASS_ALONG_SUB, PRACTICE_OVER, TAKEOVER_TEXT, controlsFor } from "./pass-along.js";
+import { OFFLINE_SUB, PASS_ALONG_SUB, PRACTICE_OVER, TAKEOVER_TEXT, controlsFor } from "./pass-along.js";
 
 /**
  * P2 U3: seat A's join-request banner facts: the joiner's colour and the expiry, or null.
@@ -127,6 +127,7 @@ export const NOTICES = Object.freeze({
   seatLost: "This device is no longer seated in this game.",
   continueExpired: "This continue link has expired or was already used.",
   welcomeBack: "The computer played for you while you were away. You're back in the game.", // issue #2, FR6.2
+  playedElsewhere: "This game was played on somewhere else. The board shows that game; the moves made here without internet were dropped.",
 });
 
 const RESULT_GLYPHS = Object.freeze({ "1-0": "1–0", "0-1": "0–1", "1/2-1/2": "½–½" });
@@ -196,9 +197,10 @@ function passAlongStatus(snapshot, ctx) {
     const winner = winnerOf(snapshot.result);
     return { text: PRACTICE_OVER, sub: `${endTitle(snapshot.endReason)}. ${winner ? `${colourName(winner)} wins` : "Draw"}.`, tone: "surface", dot: null };
   }
-  if (snapshot.status !== "playing" || ctx.connection === "reconnecting") return null;
+  if (snapshot.status !== "playing") return null;
   const text = `Pass-along: ${colourName(snapshot.turn)} to move`;
-  return { text, sub: snapshot.check ? `${colourName(snapshot.turn)} is in check` : PASS_ALONG_SUB, tone: "baize", dot: snapshot.check ? "red" : "solid" };
+  const sub = [snapshot.check ? `${colourName(snapshot.turn)} is in check` : null, ctx.offline ? OFFLINE_SUB : null].filter(Boolean).join(". ");
+  return { text, sub: sub || PASS_ALONG_SUB, tone: "baize", dot: snapshot.check ? "red" : "solid" };
 }
 
 function presenceOf(snapshot, slot) {
@@ -460,7 +462,8 @@ export function viewModel(snapshot, ctx = {}) {
   const yourMove = seat && playing && (snapshot.colour === snapshot.turn || passAlong);
   const computerDown = computerRoom && snapshot.computer.state === "unavailable"; // BR5.5: no moves while it can't answer
   const saved = savedOf(snapshot, seat, context);
-  const interactive = yourMove && context.connection === "open" && !computerDown && !saved.watch; // watching: take over first
+  // Pass-along is played on this device, with or without a connection (local/local-play.js).
+  const interactive = yourMove && (passAlong || context.connection === "open") && !computerDown && !saved.watch; // watching: take over first
   const status = (saved.watch && watchStatus(snapshot, saved.watch))
     || (passAlong && passAlongStatus(snapshot, context))
     || (computerRoom && computerStatus(snapshot, context, yourMove))
@@ -477,6 +480,7 @@ export function viewModel(snapshot, ctx = {}) {
       faceToFace: passAlong,
     },
     playing,
+    dimmed: context.connection === "reconnecting" && !passAlong, // the last known board may be behind
     status,
     claims: claimsOf(snapshot, seat, yourMove),
     scoresheet: scoresheetOf(snapshot),

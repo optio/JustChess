@@ -18,13 +18,17 @@
  *                            square or an opponent's piece that is not one of
  *                            its targets (see interaction.js for when it never fires)
  *   hintSquare               a square drawn with a dashed accent ring, or null
+ * The last move (2026-12-26: the same for every game type and both players): a ring on
+ * both squares (is-last, is-last-to) and a trail between them (move-marks.js). A move
+ * waiting for its answer already counts as the last move.
  * Added 2026-11-23 (optional):
- *   lastMoveBy               "opponent" | "self" | null: who made lastMove. The
- *                            opponent's last move gets a ring on both squares
- *                            (is-last-opponent) and, when a new one arrives, a
- *                            short pulse on its destination (none under reduced
- *                            motion); "self" and null keep the plain tint.
+ *   lastMoveBy               "opponent" | "self" | null: who made lastMove. When a new
+ *                            move of the opponent arrives, its destination pulses
+ *                            shortly (none under reduced motion).
  * Added 2026-12-26 (optional):
+ *   danger                   { from, to } | null: the opponent's threat after a risky move:
+ *                            a red arrow and rings (is-danger-from, is-danger); with
+ *                            king: true also a ring on the king it would mate
  *   faceToFace               true: the pieces of the player at the top are drawn upside
  *                            down, for two people sitting across one device
  * Added in P2 U1 (optional):
@@ -70,6 +74,7 @@ import {
 } from "./geometry.js";
 import { clientGameplay } from "../gameplay.js";
 import { initialState, reduce } from "./interaction.js";
+import { createMoveMarks } from "./move-marks.js";
 import { openPromotion } from "./promotion.js";
 
 const DEFAULTS = Object.freeze({
@@ -87,6 +92,7 @@ const DEFAULTS = Object.freeze({
   onCaptureShown: null,
   lastMoveBy: null,
   faceToFace: false,
+  danger: null,
 });
 
 const MOTION_FALLBACK = { slide: 200, capture: 260, pulse: 300, ease: "cubic-bezier(.2,.7,.2,1)" };
@@ -99,7 +105,10 @@ function validateOptions(partial) {
   for (const key of Object.keys(partial)) {
     if (!Object.hasOwn(DEFAULTS, key)) throw new TypeError(`unknown board option ${JSON.stringify(key)}`);
   }
-  const { orientation, labels, legalMoves, onMove, onRejectedTap, hintSquare, onCaptureShown, lastMoveBy, faceToFace } = partial;
+  const { orientation, labels, legalMoves, onMove, onRejectedTap, hintSquare, onCaptureShown, lastMoveBy, faceToFace, danger } = partial;
+  if (danger !== undefined && danger !== null && (!isSquare(danger.from) || !isSquare(danger.to) || danger.from === danger.to)) {
+    throw new TypeError(`danger must be { from, to } or null, got ${JSON.stringify(danger)}`);
+  }
   if (faceToFace !== undefined && typeof faceToFace !== "boolean") throw new TypeError("faceToFace must be a boolean");
   if (lastMoveBy !== undefined && lastMoveBy !== null && lastMoveBy !== "opponent" && lastMoveBy !== "self") {
     throw new TypeError(`lastMoveBy must be "opponent", "self" or null, got ${JSON.stringify(lastMoveBy)}`);
@@ -203,6 +212,7 @@ export function createBoard(element, options = {}) {
   let shown = firstPosition.pieces;
   let turn = firstPosition.turn;
   let beforeOptimistic = null;
+  let optimisticMove = null; // { from, to } of the move waiting for its answer
   let ix = initialState(opts.interactive);
   let inCheckBefore = Boolean(opts.check);
   let focusSquare = null;
@@ -210,6 +220,7 @@ export function createBoard(element, options = {}) {
   let destroyed = false;
   const running = new Map();
   const dom = buildDom(element);
+  const marks = createMoveMarks(dom.grid);
 
   // ---- drawing ---------------------------------------------------------
 
@@ -260,8 +271,16 @@ export function createBoard(element, options = {}) {
     if (hadFocus && document.activeElement !== hadFocus) hadFocus.focus({ preventScroll: true });
   }
 
+  /** The king a mating threat hits: the side the attacker does not belong to. */
+  function threatenedKing(danger) {
+    const attacker = danger && danger.king ? shown[danger.from] : null;
+    return attacker ? kingSquare(shown, pieceColour(attacker) === "white" ? "black" : "white") : null;
+  }
+
   function render() {
-    const last = normaliseLastMove(opts.lastMove);
+    const last = optimisticMove || normaliseLastMove(opts.lastMove);
+    const danger = opts.danger;
+    const dangerKing = threatenedKing(danger);
     const check = checkSquare(shown, turn, opts.check);
     const targets = ix.selected ? targetsFrom(ix.selected, opts.legalMoves) : new Set();
     const locked = !opts.interactive || ix.mode === "locked" || ix.mode === "pending";
@@ -274,8 +293,9 @@ export function createBoard(element, options = {}) {
       showPiece(button, piece);
       const isLast = Boolean(last) && (square === last.from || square === last.to);
       button.classList.toggle("is-last", isLast);
-      button.classList.toggle("is-last-opponent", isLast && opts.lastMoveBy === "opponent");
       button.classList.toggle("is-last-to", isLast && square === last.to);
+      button.classList.toggle("is-danger-from", Boolean(danger) && square === danger.from);
+      button.classList.toggle("is-danger", Boolean(danger) && (danger.king ? square === dangerKing : square === danger.to));
       button.classList.toggle("is-selected", selected);
       button.classList.toggle("is-target", target);
       button.classList.toggle("has-piece", Boolean(piece));
@@ -286,6 +306,8 @@ export function createBoard(element, options = {}) {
       else button.removeAttribute("aria-disabled");
       button.tabIndex = square === roving ? 0 : -1;
     }
+    marks.trail(danger ? null : last, shown, opts.orientation); // one arrow at a time: the threat first
+    marks.danger(danger, opts.orientation);
   }
 
   // ---- motion ----------------------------------------------------------
@@ -463,6 +485,7 @@ export function createBoard(element, options = {}) {
       case "applyOptimistic": {
         finishAnimations();
         beforeOptimistic = shown;
+        optimisticMove = { from: effect.from, to: effect.to };
         shown = applyMove(shown, effect.from, effect.to, effect.promotion) || shown;
         // P2 U1, BR1.2: the player's own capture animates at once; the confirming
         // position equals what is shown, so it never animates a second time.
@@ -484,12 +507,14 @@ export function createBoard(element, options = {}) {
         if (effect.animation || !samePieces(shown, event.next)) finishAnimations();
         shown = event.next;
         beforeOptimistic = null;
+        optimisticMove = null;
         after.push(() => animate(effect.animation));
         break;
       case "slideBack":
         finishAnimations();
         if (beforeOptimistic) shown = beforeOptimistic;
         beforeOptimistic = null;
+        optimisticMove = null;
         after.push(() => animate({ moves: [{ piece: shown[effect.from], becomes: shown[effect.from], from: effect.to, to: effect.from }], captured: [] }));
         break;
       case "focus":
