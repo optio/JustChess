@@ -660,10 +660,15 @@ export function createGameScreen(container, deps = {}) {
   const players = make("span", { "data-testid": "players" });
   const switchSide = make("button", { className: "btn btn-quiet players-switch", type: "button", "data-testid": "switch-side" }, "Switch colour");
   switchSide.hidden = true;
-  playersRow.append(players, switchSide);
+  // 2026-12-26: focus mode shows only the board (app.css "focus mode"); offered while a game is played.
+  const focusOpen = make("button", { className: "btn btn-secondary players-focus", type: "button", title: "Show only the board", "data-testid": "focus-open" }, "Focus");
+  focusOpen.hidden = true;
+  const focusClose = make("button", { className: "btn btn-secondary focus-close", type: "button", title: "Leave focus mode", "aria-label": "Leave focus mode", "data-testid": "focus-close" }, "✕");
+  focusClose.hidden = true;
+  playersRow.append(players, switchSide, focusOpen);
   let switchTo = null;
   busyClick(switchSide, () => (switchTo ? call("onSwitchSide", switchTo) : undefined));
-  boardCol.append(boardRoot);
+  boardCol.append(boardRoot, focusClose);
 
   // --- side column --------------------------------------------------------
   const side = make("div", { className: "game-side" });
@@ -795,7 +800,7 @@ export function createGameScreen(container, deps = {}) {
     },
   };
   const hintArrow = createHintArrow(boardRoot); // P2 U4
-  const applied = { fen: null, orientation: "white", legalMoves: [], interactive: false, labels: settings.get("labels") };
+  const applied = { fen: null, orientation: "white", faceToFace: false, legalMoves: [], interactive: false, labels: settings.get("labels") };
   const unsubscribe = settings.subscribe((key, value) => {
     if (key === "labels" && value !== applied.labels) {
       applied.labels = value;
@@ -809,6 +814,30 @@ export function createGameScreen(container, deps = {}) {
   let lessonsHandle = null;
 
   // --- behaviour ------------------------------------------------------------
+
+  let focusMode = false;
+
+  function setFocusMode(on, { moveFocus = true } = {}) {
+    if (on === focusMode) return;
+    focusMode = on;
+    document.documentElement.classList.toggle("is-focus-mode", on); // hides the top bar and the footer too
+    focusClose.hidden = !on;
+    if (!moveFocus) return;
+    if (on) board.focus();
+    else focusOpen.focus({ preventScroll: true });
+  }
+
+  // On the document: Escape also works before anything on the board has focus. A
+  // selected piece, the promotion picker and the dialogs take their own Escape first.
+  function onFocusEscape(event) {
+    if (event.key !== "Escape" || !focusMode || event.defaultPrevented) return;
+    event.preventDefault();
+    setFocusMode(false);
+  }
+
+  focusOpen.addEventListener("click", () => setFocusMode(true));
+  focusClose.addEventListener("click", () => setFocusMode(false));
+  document.addEventListener("keydown", onFocusEscape);
 
   function setSettingsOpen(open, { returnFocus = true } = {}) {
     sheetPanel.hidden = !open;
@@ -882,6 +911,7 @@ export function createGameScreen(container, deps = {}) {
     const next = view.board;
     const partial = {};
     if (next.orientation !== applied.orientation) partial.orientation = next.orientation;
+    if (next.faceToFace !== applied.faceToFace) partial.faceToFace = next.faceToFace;
     if (next.lastMoveBy !== applied.lastMoveBy) partial.lastMoveBy = next.lastMoveBy; // before fen: the pulse reads it
     if (next.fen !== applied.fen) {
       partial.fen = next.fen;
@@ -976,6 +1006,8 @@ export function createGameScreen(container, deps = {}) {
     switchTo = view.passAlong && view.passAlong.switchTo ? view.passAlong.switchTo : null;
     switchSide.hidden = !switchTo;
     switchSide.setAttribute("aria-label", switchTo ? `Switch colour: play ${switchTo === "white" ? "White" : "Black"}` : "Switch colour");
+    focusOpen.hidden = !view.playing;
+    if (!view.playing && !view.overlay) setFocusMode(false, { moveFocus: false }); // back to waiting: the controls matter again
     if (savingMove) lastStatus = view.status; // the move is still on its way: keep "Saving your move…"
     else renderStatus(view.status);
     renderClaims(view);
@@ -997,6 +1029,8 @@ export function createGameScreen(container, deps = {}) {
   function renderJoining(code) {
     renderStatus({ text: STATUS_TEXT.joining, sub: code ? `Room ${code}` : null, tone: "surface", dot: null });
     players.textContent = "";
+    focusOpen.hidden = true;
+    setFocusMode(false, { moveFocus: false });
     switchSide.hidden = true;
     switchTo = null;
     captured.reset();
@@ -1060,6 +1094,8 @@ export function createGameScreen(container, deps = {}) {
       stopLessons();
       unsubscribe();
       root.removeEventListener("keydown", onKeydown);
+      document.removeEventListener("keydown", onFocusEscape);
+      setFocusMode(false, { moveFocus: false });
       panel.destroy();
       overlay.destroy();
       board.destroy();

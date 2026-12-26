@@ -145,6 +145,25 @@ def test_compact_footer_responsive_help_and_clipboard_fallback(live_server, brow
         assert page.problems() == []
 
 
+def test_a_closed_dialog_returns_focus_once(live_server, browser):
+    """The browser's close event arrives after close(); it must not take focus from what was focused in between."""
+    page = Page(browser, "dialog focus")
+    page.go(live_server + "/")
+    page.wait(LOBBY_AND_PLAYER, what="lobby")
+    page.click("player-help")
+    active = page.js("""(async () => {
+      const part = id => document.querySelector(`[data-testid=${id}]`);
+      const closed = new Promise(resolve => part('player-help-dialog').addEventListener('close', () => setTimeout(resolve, 0), {once: true}));
+      part('player-help-close').click();
+      const returned = document.activeElement.dataset.testid;
+      part('player-nickname').focus();
+      await closed;
+      return [returned, document.activeElement.dataset.testid];
+    })()""")
+    assert active == ["player-help", "player-nickname"]
+    assert page.problems() == []
+
+
 def test_nickname_display_edit_draft_pending_and_validation(live_server, browser):
     page = Page(browser, "nickname editor")
     page.go(live_server + "/")

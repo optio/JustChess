@@ -320,9 +320,68 @@ body { padding-bottom: 40px; }
   .topbar.is-room ~ .app .game-side { padding-top: 40px; }
 }
 
-.players { margin: 0; font-size: var(--fs-14); color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; }
-.players-switch { min-height: 44px; padding: 0 6px; font-size: inherit; }
+.players { margin: 0; font-size: var(--fs-14); color: var(--muted); display: flex; align-items: center; column-gap: 4px; }
+.players > span { min-width: 0; overflow-wrap: anywhere; }
+.players-switch { flex: none; min-height: 44px; padding: 0 6px; font-size: inherit; }
 .pass-along-instead { flex-basis: 100%; margin: 0; font-size: var(--fs-14); color: var(--muted); }
+
+.players-focus { flex: none; min-height: 44px; margin-left: auto; padding: 0 12px; font-size: inherit; }
+
+/* --- focus mode (2026-12-26) ------------------------------------------------
+   Only the board, as large as fits, and a close button in the top right corner.
+   --focus-side keeps the 44 px button clear of the board: either the strips above
+   and below the board or those beside it are at least 52 px. What needs an answer
+   stays: the end-of-game card, a join request and a refused move's message. The
+   status line is only hidden visually, so screen readers still announce turns. */
+.is-focus-mode { overflow: hidden; }
+.is-focus-mode .topbar,
+.is-focus-mode .player-footer,
+.is-focus-mode .players,
+.is-focus-mode .lessons-banner,
+.is-focus-mode .game-side > :not(.status, .join-request, .status-flash) { display: none !important; }
+
+.is-focus-mode .game-board-col {
+  --focus-side: max(min(100vw, 100vh - 104px), min(100vh, 100vw - 104px));
+  position: fixed;
+  inset: 0;
+  z-index: 25; /* under the blunder dialog (30) */
+  grid-template-columns: var(--focus-side);
+  place-content: center;
+  background: var(--page);
+}
+@supports (height: 100svh) {
+  .is-focus-mode .game-board-col { --focus-side: max(min(100vw, 100svh - 104px), min(100svh, 100vw - 104px)); }
+}
+.is-focus-mode .game-board { margin-inline: 0; }
+.is-focus-mode .game-board .board-frame { width: 100%; }
+.is-focus-mode .game-board-col .overlay { grid-row: 1; align-self: end; z-index: 6; margin: 0 8% 8%; }
+
+.focus-close {
+  position: absolute;
+  top: max(4px, env(safe-area-inset-top, 0px));
+  right: max(4px, env(safe-area-inset-right, 0px));
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.is-focus-mode .game-side {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 26;
+  width: min(100%, 520px);
+  margin: 0 auto;
+  padding: 0 8px max(8px, env(safe-area-inset-bottom, 0px));
+}
+.is-focus-mode .game-side > .status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 
 /* Reconnecting: the last known board stays, dimmed; no blocking spinner. */
 .game-board.is-reconnecting .board-grid { filter: saturate(.6) brightness(.88); }
