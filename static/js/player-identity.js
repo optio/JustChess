@@ -126,7 +126,13 @@ export function createNicknameEditor({ getName, save, onChange = () => {} }) {
 function footerDialog(dialog, { canClose = () => true } = {}) {
   const doc = dialog.ownerDocument;
   let trigger = null;
-  function returnFocus() { if (trigger?.isConnected) trigger.focus({ preventScroll: true }); }
+  // Once per opening: the close event arrives later and must not take focus from what was focused since.
+  function returnFocus() {
+    if (dialog.open) return;
+    const from = trigger;
+    trigger = null;
+    if (from?.isConnected) from.focus({ preventScroll: true });
+  }
   function close() {
     if (canClose() && dialog.open) { dialog.close(); returnFocus(); }
   }
