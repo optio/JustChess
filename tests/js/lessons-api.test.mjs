@@ -13,7 +13,7 @@ for (const [name, create] of [["lessons", createLessonsApi], ["endgames", create
       controller.abort();
       throw new DOMException("aborted", "AbortError");
     };
-    const api = create(async () => ({ ok: true, status: 200, json: cutOff, text: cutOff }));
+    const api = create(async () => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: cutOff }));
     const answer = await api.list({ signal: controller.signal });
     assert.deepEqual([answer.ok, answer.aborted], [false, true]);
     assert.equal(logged.mock.callCount(), 0);
