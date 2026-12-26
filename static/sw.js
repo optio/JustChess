@@ -1,6 +1,15 @@
 /*
  * JustChess service worker (U5, BR3.3). Served at /sw.js by the app with
- * Service-Worker-Allowed: / and Cache-Control: no-cache. It caches nothing.
+ * Service-Worker-Allowed: / and Cache-Control: no-cache.
+ *
+ * fetch (2026-12-26): the pages and /static/ files open without internet, so
+ *   pass-along can be played. Always the network first: with a connection the
+ *   page is exactly what the server sends, and the cache is only refreshed.
+ *   Every page path answers the same shell HTML, kept once. A page that came
+ *   from the cache also gets its files from the cache, so versions never mix.
+ *   /api/, sockets and other origins are never touched.
+ * message { type: "keep-offline", files }: the page's files, kept now
+ *   (static/js/offline.js), because a first visit loads before this worker runs.
  *
  * push: the payload { title, body, tag, url, code } is checked, then the
  *   notification is shown with tag "<code>:<key>" and renotify false, so a
@@ -109,6 +118,75 @@ async function focusOrOpen(data) {
   }
   return self.clients.openWindow(target.href);
 }
+
+// --- without internet (2026-12-26) ------------------------------------------------------
+
+const CACHE = "justchess-offline-1";
+const SHELL = "/";
+const PAGE_WAIT_MS = 4000; // a connection that is there but dead: open the kept page after this
+const PAGES = /^\/(?:r\/[^/]+\/?|learn(?:\/.*)?)?$/;
+const cachedPages = new Set(); // client ids of pages that came from the cache
+
+async function kept(key) {
+  return (await caches.open(CACHE)).match(key, { ignoreVary: true });
+}
+
+async function keep(key, response) {
+  if (response.status !== 200 || response.type !== "basic") return;
+  await (await caches.open(CACHE)).put(key, response);
+}
+
+async function openPage(event) {
+  const network = fetch(event.request).then((response) => {
+    event.waitUntil(keep(SHELL, response.clone()).catch(() => {}));
+    return response;
+  });
+  const late = new Promise((resolve) => setTimeout(resolve, PAGE_WAIT_MS));
+  const answer = await Promise.race([network, late]).catch(() => null);
+  if (answer) return answer;
+  const page = await kept(SHELL);
+  if (!page) return network;
+  network.catch(() => {});
+  cachedPages.add(event.resultingClientId);
+  return page;
+}
+
+async function openFile(event) {
+  if (cachedPages.has(event.clientId)) {
+    const file = await kept(event.request);
+    if (file) return file;
+  }
+  try {
+    const response = await fetch(event.request);
+    event.waitUntil(keep(event.request, response.clone()).catch(() => {}));
+    return response;
+  } catch (error) {
+    const file = await kept(event.request);
+    if (file) return file;
+    throw error;
+  }
+}
+
+async function keepFiles(files) {
+  const missing = [];
+  for (const file of [SHELL, ...files]) {
+    if (typeof file === "string" && (file === SHELL || file.startsWith("/static/")) && !(await kept(file))) missing.push(file);
+  }
+  await Promise.all(missing.map(async (file) => keep(file, await fetch(file)).catch(() => {})));
+}
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (request.mode === "navigate") {
+    if (PAGES.test(url.pathname)) event.respondWith(openPage(event));
+  } else if (url.pathname.startsWith("/static/")) event.respondWith(openFile(event));
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "keep-offline" && Array.isArray(event.data.files)) event.waitUntil(keepFiles(event.data.files));
+});
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

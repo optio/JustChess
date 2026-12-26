@@ -84,9 +84,11 @@ test("the training arrow reaches 3:1 against all six squares in both themes, by 
   assertAll(report.arrow, 3, "arrow");
 });
 
-test("the ring on the opponent's last move reaches 3:1 against all six squares in both themes, by its band or its line", () => {
+test("the rings on the last move and on a danger reach 3:1 against all six squares in both themes, by the band or the line", () => {
   assert.equal(report.ring.length, 12, "3 boards x 2 squares x 2 page themes");
   assertAll(report.ring, 3, "last-move ring");
+  assert.equal(report.danger.length, 12);
+  assertAll(report.danger, 3, "danger ring");
 });
 
 test("the color-mix highlight token resolves to its colour at the stated alpha", () => {

@@ -76,6 +76,15 @@ written for JustChess. The positions are standard textbook endgame ideas, and
 every title and hint is in our own words. No third-party file, no licence
 needed, nothing downloaded.
 
+## JavaScript library
+
+- `js/vendor/chess.js`: chess.js **1.4.0**, the chess rules for pass-along
+  without internet (`js/local/rules.js` is its only caller). Licence:
+  **BSD-2-Clause**, © Jeff Hlywa; the licence text is in the file's header.
+  Origin: `dist/esm/chess.js` of the npm package `chess.js@1.4.0`; the header
+  was added and the source map line removed. SHA-256 of the file here:
+  `478320c613e129e952e73bb6739afcd629f3965e479e047f7ec90d2d5f20d5e1`.
+
 ## Project-made files
 
 - `logo.svg`: the JustChess mark (2×2 checker in a walnut tile with a brass

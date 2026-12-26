@@ -5,7 +5,7 @@
  * from a view model (view-model.js); it never reads a snapshot itself.
  *
  *   const game = createGameScreen(container, deps)
- *   game.render(view, { endPhase, reconnecting })
+ *   game.render(view, { endPhase })
  *   game.renderJoining(code)
  *   game.flash(message)          the server's refusal under the status for 4 s (BR3.3)
  *   game.showBanner(show)        "Your move in the game. Back to the board" (BR3.8)
@@ -85,6 +85,8 @@ export const BANNER_TEXT = "Your move in the game. Back to the board";
 export const CONTINUE_WARNING = "Anyone with this link can play your side. Don't share it.";
 export const CONTINUE_FAILED = "Couldn't make a link. Try again.";
 export const SAVING_STATUS = Object.freeze({ text: "Saving your move…", sub: null, tone: "surface", dot: "saving" });
+/** While the blunder tip asks. */
+export const CHOOSING_STATUS = Object.freeze({ text: "Play this move?", sub: null, tone: "surface", dot: null });
 
 function make(tag, attributes = {}, text) {
   const node = document.createElement(tag);
@@ -762,6 +764,31 @@ export function createGameScreen(container, deps = {}) {
   });
   boardCol.append(playersRow);
 
+  // 2026-12-26: the blunder tip stands under the board. Where the panel is beside the board and
+  // the tip would not fit under it (landscape, low windows), it opens the panel instead. In focus
+  // mode it lies in the free strip (app.css), turned for the far player across one device.
+  const tip = deps.blunderTip || null;
+  if (tip) {
+    boardRoot.after(tip.element);
+    // A tap on the board is "Choose another move"; caught first, so it does nothing else.
+    boardRoot.addEventListener("click", (event) => {
+      if (!tip.isOpen) return;
+      event.stopPropagation();
+      tip.cancel();
+    }, true);
+  }
+
+  function placeTip(far) {
+    const { element } = tip;
+    const hadFocus = element.contains(document.activeElement) ? document.activeElement : null;
+    element.classList.toggle("is-far", far);
+    boardRoot.after(element);
+    const beside = side.getBoundingClientRect().left >= boardRoot.getBoundingClientRect().right;
+    if (!focusMode && beside && element.getBoundingClientRect().bottom > window.innerHeight) side.prepend(element);
+    hadFocus?.focus({ preventScroll: true });
+    if (!focusMode) element.scrollIntoView({ block: "nearest" });
+  }
+
   // P2 U1, BR1.6: what the captured row was last drawn from, and the player's move awaiting the server.
   const capturedInput = { rows: [], pending: null, seat: false, colour: "white" };
   let lastPlies = null;
@@ -822,13 +849,22 @@ export function createGameScreen(container, deps = {}) {
     focusMode = on;
     document.documentElement.classList.toggle("is-focus-mode", on); // hides the top bar and the footer too
     focusClose.hidden = !on;
+    if (on && tip && tip.isOpen) boardRoot.after(tip.element); // the panel is hidden now
     if (!moveFocus) return;
     if (on) board.focus();
     else focusOpen.focus({ preventScroll: true });
   }
 
+  /** The danger of the move the tip asks about ({ from, to, king } or null), drawn while the tip is open. */
+  function showDanger(danger, { far = false } = {}) {
+    if (!root.isConnected) return; // the room was left while the tip was open
+    if (tip && tip.isOpen) placeTip(far);
+    board.set({ danger });
+    if (capturedInput.pending) renderStatus(danger || (tip && tip.isOpen) ? CHOOSING_STATUS : SAVING_STATUS, { keep: false });
+  }
+
   // On the document: Escape also works before anything on the board has focus. A
-  // selected piece, the promotion picker and the dialogs take their own Escape first.
+  // selected piece, the promotion picker, the blunder tip and the dialogs take their own Escape first.
   function onFocusEscape(event) {
     if (event.key !== "Escape" || !focusMode || event.defaultPrevented) return;
     event.preventDefault();
@@ -997,7 +1033,8 @@ export function createGameScreen(container, deps = {}) {
     captured.paint(capturedInput, fade);
   }
 
-  function render(view, { endPhase = null, reconnecting = false } = {}) {
+  function render(view, { endPhase = null } = {}) {
+    const reconnecting = Boolean(view.dimmed);
     const fenChanged = view.board.fen !== applied.fen;
     renderBoard(view, reconnecting);
     const savingMove = capturedInput.pending !== null && !fenChanged && board.mode === "pending";
@@ -1078,6 +1115,7 @@ export function createGameScreen(container, deps = {}) {
     get drawerOpen() {
       return drawer.open;
     },
+    showDanger,
     board,
     boardRoot,
     resultCell,
@@ -1094,6 +1132,7 @@ export function createGameScreen(container, deps = {}) {
       stopLessons();
       unsubscribe();
       root.removeEventListener("keydown", onKeydown);
+      tip?.element.remove();
       document.removeEventListener("keydown", onFocusEscape);
       setFocusMode(false, { moveFocus: false });
       panel.destroy();

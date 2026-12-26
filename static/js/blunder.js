@@ -1,11 +1,15 @@
 /**
- * JustChess blunder warnings (U4): the move hook and the dialog text. Pure
+ * JustChess blunder warnings (U4): the move hook and the tip's text. Pure
  * logic with injected dependencies, so tests/js/blunder.test.mjs drives it with
- * fakes; the DOM dialog lives in screens/blunder-dialog.js.
+ * fakes; the DOM tip lives in screens/blunder-tip.js.
  *
  *   dialogText(warning, { opponent }) -> { title, body, confirmLabel, cancelLabel }
  *     BR3.2. warning is the server's Warning (mate_in_one or hanging_piece);
  *     opponent is "White" or "Black". Throws TypeError for a malformed warning.
+ *
+ *   dangerOf(warning) -> { from, to, king } | null
+ *     2026-12-26: the threat to draw on the board (board.js `danger`): the capture of the
+ *     hanging piece, or the mating move (king: true). Null when the answer names no squares.
  *
  *   createBlunderHook({ api, settings, openDialog, timeoutMs = 2500, timers, logger })
  *     -> beforeMove(uci, snapshot) -> Promise<true | false | { allow: false, message?, snapshot? }>
@@ -54,7 +58,7 @@ export function moveWords(san) {
   return promotion ? `${words}, promoting to a ${PIECE_WORDS[promotion].toLowerCase()}` : words;
 }
 
-/** True for a Warning the dialog can show. */
+/** True for a Warning the tip can show. */
 export function isWarning(value) {
   if (!value || typeof value !== "object" || !nonEmpty(value.move)) return false;
   if (value.kind === "mate_in_one") return nonEmpty(value.mate);
@@ -84,6 +88,14 @@ export function dialogText(warning, { opponent } = {}) {
     body: `After ${moveWords(warning.move)}, ${opponent}'s ${capturer.piece} on ${capturer.square} takes your ${piece} on ${square} and ${ending}.`,
     ...labels,
   };
+}
+
+export function dangerOf(warning) {
+  if (!isWarning(warning)) return null;
+  const mate = warning.kind === "mate_in_one";
+  const from = mate ? warning.reply?.from : warning.capturer.square;
+  const to = mate ? warning.reply?.to : warning.square;
+  return SQUARE.test(String(from)) && SQUARE.test(String(to)) ? { from, to, king: mate } : null;
 }
 
 /** The opponent of the side to move, as "White" or "Black". */

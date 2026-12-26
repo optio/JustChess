@@ -55,21 +55,21 @@ def test_pass_along_turns_the_far_players_pieces(live_server, browser):
     assert page.js(ROTATE.format(square="e2")) == "none"
     _shot(page, "pass-along-390.png")
 
-    # Own moves are drawn at once; a refused one slides back. A turned piece must start that slide on the square it left.
-    page.move("e2e4")
-    page.wait(f"{STATUS} === 'Pass-along: Black to move'", what="Black to move")
+    # Own moves are drawn at once; one taken back slides back. A turned piece must start that slide on the square it left.
+    for uci, colour in (("e2e4", "Black"), ("f7f6", "White"), ("d2d4", "Black")):
+        page.move(uci)
+        page.wait(f"{STATUS} === 'Pass-along: {colour} to move'", what=f"{colour} to move")
+    page.move("g7g5")  # allows Qh5#: the tip asks
+    page.wait("!document.querySelector('[data-testid=blunder-tip]').hidden", what="the tip")
     page.js("""(() => { window.__starts = []; const original = Element.prototype.animate;
       Element.prototype.animate = function (...args) { const a = original.apply(this, args);
         if (this.classList.contains('is-moving')) { a.pause(); const r = this.getBoundingClientRect(); window.__starts.push([r.left, r.top]); a.play(); } return a; };
       return true; })()""")
-    page.cdp.call("Network.enable", session=page.session)
-    page.cdp.call("Network.setBlockedURLs", {"urls": ["*/api/rooms/*/move"]}, session=page.session)
-    start = page.js("(() => { const r = document.querySelector('[data-testid=board-square-e5]').getBoundingClientRect(); return [r.left, r.top]; })()")
-    page.move("e7e5")
-    page.wait("window.__starts.length === 1", what="the refused move sliding back")
+    start = page.js("(() => { const r = document.querySelector('[data-testid=board-square-g5]').getBoundingClientRect(); return [r.left, r.top]; })()")
+    page.click("blunder-cancel")
+    page.wait("window.__starts.length === 1", what="the move sliding back")
     assert page.js("window.__starts[0]") == pytest.approx(start, abs=1)
-    page.cdp.call("Network.setBlockedURLs", {"urls": []}, session=page.session)
-    page.wait(PIECE_ON.format(square="e7") + " === 'p' && !document.querySelector('.piece.is-moving')", what="the pawn back on e7")
+    page.wait(PIECE_ON.format(square="g7") + " === 'p' && !document.querySelector('.piece.is-moving')", what="the pawn back on g7")
     page.move("e7e5")
     page.wait(f"{STATUS} === 'Pass-along: White to move'", what="White to move")
     assert page.js(ROTATE.format(square="e5")) == "180deg"
@@ -77,8 +77,7 @@ def test_pass_along_turns_the_far_players_pieces(live_server, browser):
     page.click("pass-along-stop")
     page.wait(f"{STATUS}.startsWith('Waiting for your opponent')", what="waiting again")
     assert page.js(FLIPPED) == "", "back to waiting: upright again"
-    problems = page.problems()
-    assert len(problems) == 1 and "/moves could not reach the server" in problems[0], f"only the blocked move is logged: {problems}"
+    assert page.problems() == []
 
 
 def test_the_far_players_promotion_choices_are_turned_too(live_server, browser):

@@ -71,13 +71,15 @@ JUDGED_PIECES = (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN)
 class BlunderWarning:
     """The Warning entity: what the candidate move allows.
 
-    ``mate_in_one`` carries ``mate``; ``hanging_piece`` carries ``piece``,
+    ``mate_in_one`` carries ``mate`` and ``reply`` (the mating move's ``{"from",
+    "to"}``, highlighted on the board); ``hanging_piece`` carries ``piece``,
     ``square``, ``capturer`` (``{"piece", "square"}``) and ``defended``.
     """
 
     kind: str
     move: str
     mate: str | None = None
+    reply: dict[str, str] | None = None
     piece: str | None = None
     square: str | None = None
     capturer: dict[str, str] | None = None
@@ -86,7 +88,8 @@ class BlunderWarning:
     def to_dict(self) -> dict[str, object]:
         """The JSON shape the check-move route answers with (only the fields of its kind)."""
         if self.kind == MATE_IN_ONE:
-            return {"kind": self.kind, "move": self.move, "mate": self.mate}
+            return {"kind": self.kind, "move": self.move, "mate": self.mate,
+                    "reply": dict(self.reply or {})}
         return {"kind": self.kind, "move": self.move, "piece": self.piece, "square": self.square,
                 "capturer": dict(self.capturer or {}), "defended": bool(self.defended)}
 
@@ -293,14 +296,16 @@ def _mate_warning(position: _Position, move: chess.Move, san: str, clock: _Clock
     board = position.board
     board.push(move)
     try:
-        mates = sorted(board.san(reply) for reply in _mating_replies(board, first_only=False))
+        mates = sorted((board.san(reply), chess.square_name(reply.from_square), chess.square_name(reply.to_square))
+                       for reply in _mating_replies(board, first_only=False))
     finally:
         board.pop()
     if not mates:
         return None
     if _every_move_has(position, move, lambda other: _allows_mate(board, other), clock, MATE_IN_ONE):
         return None
-    return BlunderWarning(MATE_IN_ONE, san, mate=mates[0])
+    mate, start, end = mates[0]
+    return BlunderWarning(MATE_IN_ONE, san, mate=mate, reply={"from": start, "to": end})
 
 
 def _hanging_warning(position: _Position, move: chess.Move, san: str, clock: _Clock) -> BlunderWarning | None:

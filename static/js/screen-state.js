@@ -28,6 +28,7 @@
  *   { type: "notFound", message? }           404 on join, or socket closed 1008
  *   { type: "joinFailed", message }          network or server error while joining
  *   { type: "connection", value }            "open" | "reconnecting"
+ *   { type: "renamed", code }                a game started without internet got its room (local/local-play.js)
  *   { type: "seatMoved", notice? }           socket seat-moved (BR1.7); notice "handedOver" after "I'll watch"
  *   { type: "seatLost" }                     403 "This isn't your seat" on an action
  *   { type: "notice", notice }               { key, colour? }
@@ -151,6 +152,9 @@ export function reduce(state, event) {
       if (event.value !== "open" && event.value !== "reconnecting") throw new TypeError(`connection must be open or reconnecting`);
       if (!isRoomView(state.view) || state.connection === event.value) return state;
       return { ...state, connection: event.value };
+    case "renamed":
+      if (!isRoomView(state.view)) return state;
+      return { ...state, code: event.code, snapshot: state.snapshot && { ...state.snapshot, code: event.code }, transition: null };
     case "seatMoved": // notice "handedOver" when this device gave its seat to a watcher (2026-11-23)
       return becomeWatcher(state, event.notice === "handedOver" ? "handedOver" : "seatMoved");
     case "seatLost":

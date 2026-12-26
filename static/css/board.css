@@ -101,15 +101,48 @@
   background: var(--hl-last);
 }
 
-/* The opponent's last move (2026-11-23): a bright --hl-ring band with a dark
-   --hl-ring-edge line on both squares, thicker on the destination
-   (contrast.test.mjs: one of the two reaches 3:1 on every square). */
-.sq.is-last-opponent::before {
+/* The last move, in every game type (2026-11-23 for the opponent's, 2026-12-26 for all):
+   a bright --hl-ring band with a dark --hl-ring-edge line on both squares, thicker on the
+   destination (contrast.test.mjs: one of the two reaches 3:1 on every square). */
+.sq.is-last::before {
   box-shadow: inset 0 0 0 3px var(--hl-ring), inset 0 0 0 5px var(--hl-ring-edge);
 }
-.sq.is-last-opponent.is-last-to::before {
+.sq.is-last.is-last-to::before {
   box-shadow: inset 0 0 0 5px var(--hl-ring), inset 0 0 0 7px var(--hl-ring-edge);
 }
+
+/* The danger a risky move leaves (blunder tip): a red band with a light line, on the
+   attacker and, thicker, on what it attacks. Wins over the last-move ring. */
+.board-grid .sq.is-danger-from::before,
+.board-grid .sq.is-danger::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 3px var(--hl-danger), inset 0 0 0 5px var(--hl-danger-edge);
+}
+.board-grid .sq.is-danger::before {
+  background: radial-gradient(circle, var(--hl-check) 0, var(--hl-check-soft) 45%, transparent 70%);
+  box-shadow: inset 0 0 0 5px var(--hl-danger), inset 0 0 0 7px var(--hl-danger-edge);
+}
+
+/* The last move's trail and the danger's arrow (board/move-marks.js), over the squares */
+.move-mark {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.last-trail { --mark: var(--hl-ring); --mark-edge: var(--hl-ring-edge); --mark-width: 1.1; }
+.danger-arrow { --mark: var(--hl-danger); --mark-edge: var(--hl-danger-edge); --mark-width: 2.4; }
+.move-mark .mark-edge { fill: var(--mark-edge); stroke: var(--mark-edge); stroke-width: 1; }
+.move-mark line.mark-edge { stroke-width: calc(var(--mark-width) + 1); }
+.move-mark .mark-fill { fill: var(--mark); stroke: none; }
+.move-mark line.mark-fill { stroke: var(--mark); stroke-width: var(--mark-width); }
 
 /* The arrival pulse on the destination (board.js pulseLastMove; never under reduced motion) */
 .sq-ring {
