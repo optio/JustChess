@@ -1,6 +1,6 @@
 # JustChess — Handover and Remaining Work
 
-Last updated: 2026-12-26. Keep this file limited to outstanding work; remove completed to-dos.
+Last updated: 2026-12-27. Keep this file limited to outstanding work; remove completed to-dos.
 
 ## Current checkpoint
 
@@ -8,12 +8,19 @@ Last updated: 2026-12-26. Keep this file limited to outstanding work; remove com
 - **Saved positions (intent `261126-saved-positions`) — done, live** (PR #4, Production checks recorded in `operation/deployment-execution/health-check-report.md`).
 - **Faster lobby load (issue #7) — done, live** (PR #8, `aef1db3`): page and files from the Vercel CDN, engine and training content started in the background.
 - **Focus mode, face-to-face pass-along and the flaky nickname test (2026-12-26, owner request; outside AI-DLC ceremony) — done, merged and deployed** (PR #9, `3a91908`); the owner confirmed on 2026-12-26 that it works on their phone. Board option `faceToFace` (view model: pass-along only) turns the far player's pieces with the CSS `rotate` property; `.is-focus-mode` on `<html>` and the "focus mode" section of `app.css` show only the board. Tests: `tests/test_focus_and_face_to_face_browser.py`. The CI timeouts on "pending save" came from `footerDialog` in `player-identity.js` returning focus a second time on the late `close` event, so Enter reopened the help dialog; focus now returns once (`test_a_closed_dialog_returns_focus_once`).
-- **Offline pass-along, blunder tip and clearer last move (2026-12-26, owner request; outside AI-DLC ceremony) — done, merged and deployed.** Not yet checked on a real phone: turn on flight mode in a pass-along game, reload, play on, and go online again.
+- **Offline pass-along, blunder tip and clearer last move (2026-12-26, owner request; outside AI-DLC ceremony) — done, merged and deployed** (PR #11, `3946bee`); the owner confirmed that it works on their phone.
   - Pass-along is local-first: `static/js/local/local-play.js` plays each action on the device (rules: vendored chess.js), keeps it in `localStorage` (`justchess.passalong.<code>`) and sends the queue through the ordinary routes. The server stays the judge; when its game is not the start of the device's, its game wins with a notice. A game started offline has a `LOCAL-…` code until it gets a room.
   - `static/sw.js` now caches the shell and `/static/` files, network first (cache `justchess-offline-1`), and is registered for everyone, not only with notifications on. It never touches `/api/`.
   - A rule or snapshot change in `justchess/games.py` or `justchess/analysis.py` must also go into `static/js/local/` (`tests/test_local_rules.py` and `tests/js/local-rules.test.mjs` fail otherwise; rebuild the fixture with `scripts/build_local_rules_fixture.py`).
   - Known limits: a room waiting for a friend cannot be switched to pass-along while offline; the same offline game open in two tabs can make two rooms or lose the older tab's moves.
   - The blunder warning is a tip (`static/js/screens/blunder-tip.js`), with the danger drawn on the board; the last move has rings and an arrow for both players (`static/js/board/move-marks.js`).
+- **Neon compute budget (2026-12-27, owner has 100 CU-hours a month) — analysed, nothing changed yet; owner to choose.** Neon bills the time the compute is awake (it sleeps after 5 minutes without queries): 100 CU-hours is about 400 hours at 0.25 CU, 13 hours a day. Measured on a local PostgreSQL:
+  - One open game page where nobody plays writes `live_presence` every 5 s (`live.js` `PING_INTERVAL` → `Coordination.touch`): 2,160 statements an hour, so a forgotten page keeps the compute awake all the time. Pass-along and computer games do this too.
+  - When Neon does sleep it drops LISTEN sessions, and `Coordination.listening` reconnects at once, which wakes it. Sockets also end every 300 s (`maxDuration`) and reconnect, so writing presence less often is not enough: an idle page has to disconnect.
+  - A visible lobby reads `/api/rooms/summaries` every 60 s (`your_games_refresh_seconds`).
+  - One move with two pages open takes about 100 statements, partly because the moving instance broadcasts locally and again on its own NOTIFY. Good for speed to fix, little effect on the budget.
+  - Proposal: disconnect a page that is hidden or unused for a few minutes and reconnect on return; no socket for pass-along unless a join request can arrive; let the lobby refresh stop when unused; skip the second broadcast. Cost: "away" shows sooner, and a background tab without push notifications no longer hears about a move.
+  - The monitor below would use at least 30 CU-hours a month at every 30 minutes, because `/api/health` queries the database.
 - **Production monitor is off:** `monitor.yml` was disabled by hand on GitHub on 2026-12-11; nothing has checked Production on a schedule since. Owner to decide whether to re-enable it. Its one failure (2026-12-08) was `/api/positions` taking 6.5 s against the 2 s limit.
 
 Active intent: `261115-compact-player-footer` — **workflow complete (all 7 stages approved, 2026-11-15)**; remaining owner actions are listed below. Owner approved Code Generation for the authorized Vercel extension VFR1–VFR6 (f59f2390, approval recorded as 6aeffd02). Preserve the completed footer. Intent state: `aidlc/spaces/default/intents/261115-compact-player-footer/aidlc-state.md`; implementation and test artifacts are under `construction/code-generation/` and `construction/build-and-test/`.
