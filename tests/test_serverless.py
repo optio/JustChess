@@ -329,3 +329,54 @@ def test_local_start_still_waits_for_nothing(tmp_path, monkeypatch):
     with TestClient(create_app(db_path=tmp_path / "local.sqlite3", engine_dir=tmp_path / "engine")) as client:
         assert client.app.state.engine_ready is None
         assert client.get("/api/health").status_code == 503
+
+
+def test_postgres_one_change_is_sent_once_and_sockets_share_a_listener(pg_database, tmp_path, monkeypatch):
+    """2026-12-27: Neon bills the time the database is awake and working; no event is sent or read twice."""
+    db, _ = pg_database
+    with ExitStack() as stack:
+        a, b = [stack.enter_context(c) for c in clients(pg_database, tmp_path, monkeypatch)]
+        made = a.post("/api/rooms").json()
+        code = made["code"]
+        joined = a.post(f"/api/rooms/{code}/join", json={}).json()
+        published, composed = [], []
+        for client in (a, b):
+            svc = client.app.state.services
+            publish, compose = svc.coordination.publish, svc.hub.broadcast_local
+            monkeypatch.setattr(svc.coordination, "publish", lambda c, _p=publish: (published.append(c), _p(c))[1])
+
+            async def counted(c, _compose=compose, _client=client):
+                composed.append("a" if _client is a else "b")
+                await _compose(c)
+
+            monkeypatch.setattr(svc.hub, "broadcast_local", counted)
+
+        def version(ws, wanted):
+            for _ in range(8):
+                if ws.receive_json().get("version") == wanted:
+                    return
+            raise AssertionError(f"version {wanted} never came")
+
+        with a.websocket_connect(f"/ws/{code}") as white, a.websocket_connect(f"/ws/{code}") as watcher, \
+                b.websocket_connect(f"/ws/{code}") as black:
+            white.send_json({"type": "hello", "token": made["token"], "visible": True})
+            watcher.send_json({"type": "hello"})
+            black.send_json({"type": "hello", "token": joined["token"], "visible": True})
+            for ws in (white, watcher, black):
+                version(ws, 1)
+            time.sleep(0.5)
+            listeners = a.app.state.services.coordination._listeners
+            assert [listener.sockets for listener in listeners.values()] == [2], "one LISTEN for both sockets"
+            published.clear()
+            composed.clear()
+            moved = a.post(f"/api/rooms/{code}/moves", json={"token": made["token"], "uci": "e2e4", "version": 1})
+            assert moved.status_code == 200
+            for ws in (white, watcher, black):
+                version(ws, 2)
+            time.sleep(0.5)
+            assert published == [], "the move's own transaction told the other instance"
+            assert sorted(composed) == ["a", "b"], "each instance told its sockets once"
+        time.sleep(0.2)
+        assert a.app.state.services.coordination._listeners == {}
+        with db.read() as conn:
+            assert conn.execute("SELECT count(*) FROM live_presence").fetchone()[0] == 0

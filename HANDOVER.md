@@ -1,6 +1,6 @@
 # JustChess — Handover and Remaining Work
 
-Last updated: 2026-12-26. Keep this file limited to outstanding work; remove completed to-dos.
+Last updated: 2026-12-27. Keep this file limited to outstanding work; remove completed to-dos.
 
 ## Current checkpoint
 
@@ -8,12 +8,22 @@ Last updated: 2026-12-26. Keep this file limited to outstanding work; remove com
 - **Saved positions (intent `261126-saved-positions`) — done, live** (PR #4, Production checks recorded in `operation/deployment-execution/health-check-report.md`).
 - **Faster lobby load (issue #7) — done, live** (PR #8, `aef1db3`): page and files from the Vercel CDN, engine and training content started in the background.
 - **Focus mode, face-to-face pass-along and the flaky nickname test (2026-12-26, owner request; outside AI-DLC ceremony) — done, merged and deployed** (PR #9, `3a91908`); the owner confirmed on 2026-12-26 that it works on their phone. Board option `faceToFace` (view model: pass-along only) turns the far player's pieces with the CSS `rotate` property; `.is-focus-mode` on `<html>` and the "focus mode" section of `app.css` show only the board. Tests: `tests/test_focus_and_face_to_face_browser.py`. The CI timeouts on "pending save" came from `footerDialog` in `player-identity.js` returning focus a second time on the late `close` event, so Enter reopened the help dialog; focus now returns once (`test_a_closed_dialog_returns_focus_once`).
-- **Offline pass-along, blunder tip and clearer last move (2026-12-26, owner request; outside AI-DLC ceremony) — done, merged and deployed.** Not yet checked on a real phone: turn on flight mode in a pass-along game, reload, play on, and go online again.
+- **Offline pass-along, blunder tip and clearer last move (2026-12-26, owner request; outside AI-DLC ceremony) — done, merged and deployed** (PR #11, `3946bee`); the owner confirmed that it works on their phone.
   - Pass-along is local-first: `static/js/local/local-play.js` plays each action on the device (rules: vendored chess.js), keeps it in `localStorage` (`justchess.passalong.<code>`) and sends the queue through the ordinary routes. The server stays the judge; when its game is not the start of the device's, its game wins with a notice. A game started offline has a `LOCAL-…` code until it gets a room.
   - `static/sw.js` now caches the shell and `/static/` files, network first (cache `justchess-offline-1`), and is registered for everyone, not only with notifications on. It never touches `/api/`.
   - A rule or snapshot change in `justchess/games.py` or `justchess/analysis.py` must also go into `static/js/local/` (`tests/test_local_rules.py` and `tests/js/local-rules.test.mjs` fail otherwise; rebuild the fixture with `scripts/build_local_rules_fixture.py`).
   - Known limits: a room waiting for a friend cannot be switched to pass-along while offline; the same offline game open in two tabs can make two rooms or lose the older tab's moves.
   - The blunder warning is a tip (`static/js/screens/blunder-tip.js`), with the danger drawn on the board; the last move has rings and an arrow for both players (`static/js/board/move-marks.js`).
+- **Neon compute budget (2026-12-27, owner has 100 CU-hours a month) — done, all four steps, plus a notifications reminder.** Neon bills the time the compute is awake (it sleeps after 5 minutes without queries): 100 CU-hours is about 400 hours at 0.25 CU. An open game page wrote `live_presence` every 5 s (2,160 statements an hour), so a forgotten page kept it awake all the time.
+  - Resting pages (`static/js/live.js`, `activity.js`): a game page disconnects after 60 s in the background or 300 s unused (`gameplay.yaml` `hidden_pause_seconds`, `idle_pause_seconds`; 0 = never), status "Paused"; it connects again when shown, used, or woken by a push message (`sw.js` posts `room-event` to open pages).
+  - Pass-along has no socket (`app.js` `needsLive`/`syncLive`) unless the link was shared from this tab (`sessionStorage` `justchess.shared.v1`) or a join request waits. Otherwise a request shows with the next move or on return to the page.
+  - The lobby stops refreshing when unused for the same 300 s.
+  - One change is sent once: `hub.broadcast(code, notified=True)` after a `mutate`, NOTIFY payload `"<code> <instance id>"` so an instance skips its own events, one shared LISTEN per room and instance (`Coordination.listening`). Measured on local PostgreSQL: a move with two open pages 103 → 58 statements, opening a game page 37 → 26. An open page in use still writes 2,160 statements an hour.
+  - Reminder (`notifications.js` `reminderFor`): a seated player in an unfinished game with a friend who returns without notifications sees "Turn on" / "Not now"; blocked notifications are explained. Nothing where the browser has no web notifications (iPhone tab not on the Home Screen).
+  - Tests: `tests/test_resting_page_browser.py`, `tests/js/live.test.mjs`, `test_postgres_one_change_is_sent_once_and_sockets_share_a_listener`.
+  - Still open for the owner: set the Neon compute maximum to 0.25 CU, and look at the Neon usage graph after a few days. Pages opened before the deployment keep the old behaviour until they are reloaded.
+  - Without VAPID keys (not Production) a background tab gets no alerts once it rests.
+  - The monitor below would use at least 30 CU-hours a month at every 30 minutes, because `/api/health` queries the database.
 - **Production monitor is off:** `monitor.yml` was disabled by hand on GitHub on 2026-12-11; nothing has checked Production on a schedule since. Owner to decide whether to re-enable it. Its one failure (2026-12-08) was `/api/positions` taking 6.5 s against the 2 s limit.
 
 Active intent: `261115-compact-player-footer` — **workflow complete (all 7 stages approved, 2026-11-15)**; remaining owner actions are listed below. Owner approved Code Generation for the authorized Vercel extension VFR1–VFR6 (f59f2390, approval recorded as 6aeffd02). Preserve the completed footer. Intent state: `aidlc/spaces/default/intents/261115-compact-player-footer/aidlc-state.md`; implementation and test artifacts are under `construction/code-generation/` and `construction/build-and-test/`.

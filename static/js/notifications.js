@@ -7,6 +7,7 @@
  *   notify.onSnapshot(snapshot, view) -> action    called from hooks.onSnapshot on each new snapshot
  *   notify.setSeat({ code, token, slot } | null)   the current seat; a new seat re-subscribes
  *   notify.attachBanner(element)                   the game screen's banner slot
+ *   notify.reminder(snapshot)                      a notice key when this player should turn them on, else null
  *   notify.init()                                  at start-up: re-register the worker if already on
  *
  * Turning on (BR3.1): Notification.requestPermission() is called synchronously
@@ -81,6 +82,18 @@ function loadShown(storage) {
 
 function defaultTimers() {
   return { setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms), clearTimeout: (id) => globalThis.clearTimeout(id) };
+}
+
+/**
+ * PURE. The reminder for a player whose page was away (2026-12-27), as a notice key or null:
+ * only seated in a game with a friend that is not over, where the browser can show
+ * notifications and they are off.
+ */
+export function reminderFor(snapshot, { supported, enabled, permission }) {
+  if (!snapshot || (snapshot.slot !== "A" && snapshot.slot !== "B")) return null;
+  if (!["online", "waiting"].includes(snapshot.mode) || snapshot.status === "finished") return null;
+  if (!supported || (enabled && permission === "granted")) return null;
+  return permission === "denied" ? "notificationsBlocked" : "notificationsOff";
 }
 
 export function createNotifications({
@@ -300,6 +313,9 @@ export function createNotifications({
 
   return {
     toggle,
+    reminder: (snapshot) => reminderFor(snapshot, {
+      supported: hasNotificationApi() && Boolean(workers()), enabled: settings.get("notifications") === true, permission: permission(),
+    }),
     onSnapshot,
     setSeat,
     attachBanner,

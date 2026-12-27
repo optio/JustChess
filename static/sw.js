@@ -90,6 +90,8 @@ async function handlePush(event) {
     return;
   }
   const open = await windows();
+  // A resting page (live.js) has no socket: this tells it to fetch what happened.
+  for (const client of open) client.postMessage({ type: "room-event", code: note.code });
   const decision = swDecision({
     clients: open.map((client) => ({ url: client.url, visibilityState: client.visibilityState })),
     code: note.code,

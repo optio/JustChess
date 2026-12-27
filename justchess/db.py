@@ -53,6 +53,7 @@ import sqlite3
 import re
 import threading
 import time
+import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -244,6 +245,7 @@ class Database:
         self._idle: list[tuple[float, postgres.Connection]] = []
         self._idle_lock = threading.Lock()
         self._schema: str | None = None
+        self.origin = uuid.uuid4().hex  # names this instance in room events, so it can skip its own
 
     def connect(self) -> sqlite3.Connection:
         """Open a new connection; the caller closes it."""
@@ -299,7 +301,11 @@ class Database:
             import hashlib
             schema = self.schema_name(conn)
             channel = "jc_" + hashlib.sha256((schema + ":" + code).encode()).hexdigest()[:40]
-            conn.execute("SELECT pg_notify(?, ?)", (channel, code))
+            conn.execute("SELECT pg_notify(?, ?)", (channel, self.event_payload(code)))
+
+    def event_payload(self, code: str) -> str:
+        """A room event: the room code and the instance it comes from."""
+        return f"{code} {self.origin}"
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

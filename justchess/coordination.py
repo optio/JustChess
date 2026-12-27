@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
 logger = logging.getLogger("justchess.coordination")
 
@@ -44,15 +45,25 @@ def channel(db, code):
     return "jc_" + hashlib.sha256((schema + ":" + code).encode()).hexdigest()[:40]
 
 
+@dataclass
+class _Listener:
+    """The one LISTEN connection of a room on this instance, shared by its sockets."""
+
+    task: asyncio.Task
+    ready: asyncio.Event
+    sockets: int = 0
+
+
 class Coordination:
     def __init__(self, db, clock):
         self.db, self.clock = db, clock
+        self._listeners: dict[str, _Listener] = {}
 
     def publish(self, code):
         if self.db.backend == "postgresql":
             name = channel(self.db, code)
             with self.db.read() as conn:
-                conn.execute("SELECT pg_notify(?, ?)", (name, code))
+                conn.execute("SELECT pg_notify(?, ?)", (name, self.db.event_payload(code)))
 
     def presence(self, code):
         with self.db.read() as conn:
@@ -76,44 +87,56 @@ class Coordination:
 
     @asynccontextmanager
     async def listening(self, code, resync):
+        """Hear the room's events from other instances while the block runs.
+
+        All sockets of a room on this instance share one connection. The
+        instance's own events are skipped: it has already told its sockets.
+        """
         if self.db.backend != "postgresql":
             yield
             return
+        listener = self._listeners.get(code)
+        if listener is None:
+            ready = asyncio.Event()
+            listener = _Listener(asyncio.create_task(self._listen(code, resync, ready)), ready)
+            self._listeners[code] = listener
+        listener.sockets += 1
+        try:
+            await asyncio.wait_for(listener.ready.wait(), 6)
+            yield
+        finally:
+            listener.sockets -= 1
+            if listener.sockets == 0:
+                del self._listeners[code]
+                listener.task.cancel()
+                await asyncio.gather(listener.task, return_exceptions=True)
+
+    async def _listen(self, code, resync, ready):
         import psycopg
         from psycopg import sql
 
-        ready = asyncio.Event()
-
-        async def listen():
-            delay = 0.1
-            while True:
+        own = self.db.event_payload(code)
+        delay = 0.1
+        while True:
+            try:
+                raw = await psycopg.AsyncConnection.connect(
+                    self.db._database_url, autocommit=True, connect_timeout=5)
                 try:
-                    raw = await psycopg.AsyncConnection.connect(
-                        self.db._database_url, autocommit=True, connect_timeout=5)
-                    try:
-                        await raw.execute(sql.SQL("LISTEN {}").format(sql.Identifier(channel(self.db, code))))
-                        ready.set()
-                        # LISTEN is established before resync, closing the connect/event race.
-                        await resync(code)
-                        delay = 0.1
-                        async for event in raw.notifies():
-                            if event.payload == code:
-                                await resync(code)
-                    finally:
-                        await raw.close()
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    # Never log raw psycopg errors/DSNs or capability values.
-                    logger.warning("Room listener interrupted; reconnecting")
+                    await raw.execute(sql.SQL("LISTEN {}").format(sql.Identifier(channel(self.db, code))))
                     ready.set()
-                    await asyncio.sleep(delay)
-                    delay = min(delay * 2, 5)
-
-        task = asyncio.create_task(listen())
-        try:
-            await asyncio.wait_for(ready.wait(), 6)
-            yield
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+                    # LISTEN is established before resync, closing the connect/event race.
+                    await resync(code)
+                    delay = 0.1
+                    async for event in raw.notifies():
+                        if event.payload != own:
+                            await resync(code)
+                finally:
+                    await raw.close()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Never log raw psycopg errors/DSNs or capability values.
+                logger.warning("Room listener interrupted; reconnecting")
+                ready.set()
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 5)

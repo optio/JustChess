@@ -90,7 +90,15 @@ function setup(options = {}) {
   const timers = fakeTimers();
   const visibility = fakeVisibility(options.visible ?? true);
   const events = [];
+  const clock = { at: 0 };
+  let used = null;
+  const activity = { subscribe: (fn) => { used = fn; return () => { used = null; }; } };
   const live = createLive({
+    activity,
+    hiddenPauseMs: options.hiddenPauseMs,
+    idlePauseMs: options.idlePauseMs,
+    now: () => clock.at,
+    onReturn: () => events.push(["return"]),
     url: "ws://localhost/ws/ABC123",
     token: options.token ?? null,
     WebSocketImpl: FakeSocket,
@@ -101,7 +109,7 @@ function setup(options = {}) {
     onConnection: (value) => events.push(["connection", value]),
     onNotFound: () => events.push(["notFound"]),
   });
-  return { live, sockets, timers, visibility, events };
+  return { live, sockets, timers, visibility, events, clock, use: () => used?.() };
 }
 
 const state = (game, version, extra = {}) => ({ type: "state", code: "ABC123", game, version, ...extra });
@@ -214,4 +222,111 @@ test("older snapshots are ignored, equal and newer ones pass, and a new game bea
     console.error = original;
   }
   assert.deepEqual(events.filter((e) => e[0] === "state"), [["state", 1, 5], ["state", 1, 5], ["state", 1, 6], ["state", 2, 0]]);
+});
+
+// --- resting (2026-12-27): an unused page lets the database sleep ----------------------
+
+const PAUSES = { token: TOKEN, hiddenPauseMs: 60_000, idlePauseMs: 300_000 };
+
+function opened(options) {
+  const all = setup({ ...PAUSES, ...options });
+  all.sockets[0].open();
+  all.sockets[0].receive(state(1, 1));
+  return all;
+}
+
+/** Run the one timer set for `ms`, with the clock moved on by as much. */
+function elapse({ timers, clock }, ms) {
+  const found = [...timers.timeouts.entries()].find(([, timer]) => timer.ms === ms);
+  assert.ok(found, `a timer of ${ms} ms, not ${[...timers.timeouts.values()].map((t) => t.ms)}`);
+  timers.timeouts.delete(found[0]);
+  clock.at += ms;
+  found[1].fn();
+}
+
+test("a page in the background for a minute disconnects, and connects again when it is shown", () => {
+  const page = opened();
+  page.visibility.set(false);
+  elapse(page, 60_000);
+  assert.deepEqual(page.events.at(-1), ["connection", "paused"]);
+  assert.equal(page.sockets[0].closedWith, 1000);
+  assert.equal(page.timers.intervals.size, 0, "no pings");
+  assert.equal(page.timers.timeouts.size, 0, "and no retries");
+  page.visibility.set(true);
+  assert.equal(page.sockets.length, 2);
+  assert.deepEqual(page.events.slice(-2), [["connection", "reconnecting"], ["return"]]);
+  page.sockets[1].open();
+  page.sockets[1].receive(state(1, 2));
+  assert.deepEqual(page.events.slice(-2), [["connection", "open"], ["state", 1, 2]]);
+});
+
+test("a short look at something else changes nothing", () => {
+  const page = opened();
+  page.visibility.set(false);
+  page.clock.at += 5_000;
+  page.visibility.set(true);
+  assert.equal(page.sockets.length, 1);
+  assert.equal(page.events.filter(([kind, value]) => value === "paused" || kind === "return").length, 0);
+  assert.equal([...page.timers.timeouts.values()].filter((t) => t.ms === 60_000).length, 0, "the background timer is off");
+});
+
+test("a phone that froze the hidden page, timers included, starts a new socket on return", () => {
+  const page = opened();
+  page.visibility.set(false);
+  page.clock.at += 600_000; // no timer ran
+  page.visibility.set(true);
+  assert.equal(page.sockets.length, 2);
+  assert.ok(page.events.some(([kind]) => kind === "return"));
+});
+
+test("a page nobody uses rests after five minutes; use and new moves put that off", () => {
+  const page = opened();
+  page.clock.at = 100_000;
+  page.use();
+  page.clock.at = 0;
+  elapse(page, 300_000); // used at 100 s: 100 s to go
+  assert.equal(page.sockets[0].closedWith, null);
+  page.clock.at = 350_000;
+  page.sockets[0].receive(state(1, 2)); // a move at 350 s
+  page.clock.at = 300_000;
+  elapse(page, 100_000); // at 400 s: 250 s to go
+  assert.equal(page.sockets[0].closedWith, null);
+  page.clock.at = 380_000;
+  page.sockets[0].receive(state(1, 3, { seats: {} }));
+  page.sockets[0].receive(state(1, 3, { seats: { B: "away" } })); // only presence: not a move
+  page.clock.at = 400_000;
+  elapse(page, 250_000);
+  elapse(page, 30_000);
+  assert.deepEqual(page.events.at(-1), ["connection", "paused"]);
+  page.use();
+  assert.equal(page.sockets.length, 2, "a tap connects again");
+});
+
+test("a page opened in the background rests too, 0 switches resting off, and close ends every timer", () => {
+  const hidden = opened({ visible: false });
+  elapse(hidden, 60_000);
+  assert.deepEqual(hidden.events.at(-1), ["connection", "paused"]);
+  hidden.use();
+  assert.equal(hidden.sockets.length, 1, "no use while hidden");
+  hidden.live.wake(); // a push message
+  assert.equal(hidden.sockets.length, 2);
+
+  const never = opened({ hiddenPauseMs: 0, idlePauseMs: 0 });
+  never.visibility.set(false);
+  assert.equal(never.timers.timeouts.size, 0);
+
+  const closed = opened();
+  closed.visibility.set(false);
+  closed.live.close();
+  assert.equal(closed.timers.timeouts.size, 0);
+  closed.live.wake();
+  assert.equal(closed.sockets.length, 1);
+});
+
+test("waking skips the wait before a retry", () => {
+  const page = opened();
+  page.sockets[0].drop();
+  page.live.wake();
+  assert.equal(page.sockets.length, 2);
+  assert.equal([...page.timers.timeouts.values()].filter((t) => t.ms === 1000).length, 0);
 });

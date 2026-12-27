@@ -47,7 +47,8 @@ def test_the_module_fallbacks_equal_the_defaults() -> None:
     assert housekeeping.RETENTION == settings.idle_room_retention
     assert analysis.DEFAULT_BUDGET_MS == settings.blunder_budget_ms
     assert settings.client_json() == {"selectedPiecePercent": 110, "confettiMs": 1800, "captureAnimationMs": 260, "yourGamesRefreshMs": 60000, "computerRetryLimit": 3,
-                                      "computerRetryDelayMs": 5000, "joinPollMs": 3000}
+                                      "computerRetryDelayMs": 5000, "joinPollMs": 3000,
+                                      "hiddenPauseMs": 60000, "idlePauseMs": 300000}
 
 
 def test_an_override_file_through_the_env_var(tmp_path) -> None:

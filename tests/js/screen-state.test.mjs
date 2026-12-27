@@ -66,6 +66,7 @@ test("reconnecting is a flag on every room view, and a snapshot while reconnecti
     { type: "snapshot", snapshot: snap({ version: 2 }) }, { type: "connection", value: "open" }]);
   assert.deepEqual([reconnected.view, reconnected.connection, reconnected.snapshot.version], ["playing", "open", 2]);
   assert.throws(() => reduce(lobby, { type: "connection", value: "maybe" }), TypeError);
+  assert.equal(run([...seated, { type: "snapshot", snapshot: snap() }, { type: "connection", value: "paused" }]).connection, "paused");
 });
 
 test("a snapshot after a gap lands on the right view: a finished game, then a new game", () => {
@@ -144,4 +145,14 @@ test("a game started without internet keeps its place when it gets its room", ()
   const renamed = reduce(local, { type: "renamed", code: "ABC123" });
   assert.deepEqual([renamed.view, renamed.code, renamed.snapshot.code, renamed.snapshot.version], [local.view, "ABC123", "ABC123", 3]);
   assert.equal(reduce(renamed, { type: "snapshot", snapshot: snap({ version: 5 }) }).snapshot.version, 5);
+});
+
+test("after a lost pass-along seat the server's older position replaces the moves made here, once", () => {
+  const alone = [...seated, { type: "snapshot", snapshot: snap({ mode: "pass_along", version: 5 }) }];
+  const server = { type: "snapshot", snapshot: snap({ mode: "pass_along", version: 3, slot: null }) };
+  assert.equal(run([...alone, server]).snapshot.version, 5, "with the seat, this device leads");
+  const lost = run([...alone, { type: "seatLost" }, server]);
+  assert.equal(lost.snapshot.version, 3);
+  assert.equal(reduce(lost, { type: "snapshot", snapshot: snap({ version: 2 }) }).snapshot.version, 3, "then only newer ones");
+  assert.equal(run([...seated, { type: "snapshot", snapshot: snap({ version: 5 }) }, { type: "seatLost" }, server]).snapshot.version, 5, "an online game never goes back");
 });

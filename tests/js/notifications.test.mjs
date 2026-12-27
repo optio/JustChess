@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createSettings, decideNotifications, NOTIFICATIONS_BLOCKED } from "../../static/js/settings.js";
-import { SHOWN_STORAGE_KEY, UNSUPPORTED, createNotifications } from "../../static/js/notifications.js";
+import { SHOWN_STORAGE_KEY, UNSUPPORTED, createNotifications, reminderFor } from "../../static/js/notifications.js";
 
 const KEY = "BPxkXNx5jXuW_TPs4-MAEFQYQH6pweJz6fv7IRuu_T3u2KGtWZuCYlVK78D-yLGLxUQPSKhjrJ4KlW6wz1tMwIw";
 const SEAT = { code: "ROOM01", token: "seat-token-aaaaaaaaaaaaaaaa", slot: "B" };
@@ -157,4 +157,19 @@ test("a hidden page shows a local notification with the room tag, once; a visibl
   assert.equal(visible.notify.onSnapshot(after), "banner");
   assert.deepEqual([banner.textContent, banner.hidden], ["Your move", false]);
   assert.equal(visible.calls.shown.length, 0);
+});
+
+test("the reminder after being away: only a seated player whose notifications could be on and are not", () => {
+  const off = { supported: true, enabled: false, permission: "default" };
+  const game = { mode: "online", status: "playing", slot: "B" };
+  assert.equal(reminderFor(game, off), "notificationsOff");
+  assert.equal(reminderFor({ mode: "waiting", status: "waiting", slot: "A" }, off), "notificationsOff");
+  assert.equal(reminderFor(game, { ...off, permission: "granted" }), "notificationsOff", "allowed, but switched off");
+  assert.equal(reminderFor(game, { ...off, enabled: true }), "notificationsOff", "switched on, but never allowed here");
+  assert.equal(reminderFor(game, { ...off, permission: "denied" }), "notificationsBlocked");
+  assert.equal(reminderFor(game, { supported: true, enabled: true, permission: "granted" }), null);
+  assert.equal(reminderFor(game, { ...off, supported: false }), null, "an iPhone tab has no notifications to turn on");
+  for (const other of [null, { ...game, slot: null }, { ...game, status: "finished" }, { ...game, mode: "computer" }, { ...game, mode: "pass_along" }]) {
+    assert.equal(reminderFor(other, off), null);
+  }
 });

@@ -7,7 +7,9 @@ Chromium is missing.
 The creator starts a room, presses "Play here while waiting" and plays one
 White and one Black move. A second page opens the invite link and asks to
 join; the creator accepts from the banner. The joiner's page opens the game as
-Black and both boards show the same position.
+Black and both boards show the same position. The creator shared the link from
+the page, so the pass-along game keeps listening for a friend (2026-12-27; what
+happens without that is in ``tests/test_resting_page_browser.py``).
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ def test_creator_plays_both_colours_then_accepts_a_join_request(live_server: str
     creator.wait(f"{STATUS}.startsWith('Waiting for your opponent')", what="the waiting state")
     creator.wait(VISIBLE.format(testid="pass-along-start"), what="the Play here while waiting button")
 
+    creator.click("share")
+    creator.click("share-close")
     creator.click("pass-along-start")
     creator.wait(f"{STATUS} === 'Pass-along: White to move'", what="pass-along with White to move")
     assert creator.js(VISIBLE.format(testid="pass-along-note")), "the practice note shows"

@@ -555,7 +555,7 @@ class Services:
                 return
         lapsed = await self.mutate(code, lambda conn, now: rooms.pending_request(conn, code, now).lapsed)
         if lapsed:
-            await self.hub.broadcast(code)
+            await self.hub.broadcast(code, notified=True)
 
     # hub callbacks -----------------------------------------------------------
 
@@ -603,8 +603,12 @@ class Services:
                 raise HTTPException(500, SERVER_ERROR) from None
 
     async def mutate(self, code: str | None, action: Callable[[sqlite3.Connection, float], T],
-                     viewer_token: str | None = None) -> T:
-        """Run ``action`` under the room lock in one transaction; map refusals and DB errors."""
+                     viewer_token: str | None = None, notify: bool = True) -> T:
+        """Run ``action`` under the room lock in one transaction; map refusals and DB errors.
+
+        ``notify=False`` for an action that seldom changes anything (a poll): the
+        caller then broadcasts, without ``notified``, when it did.
+        """
         lock = self.lock(code) if code else asyncio.Lock()
         async with lock:
             try:
@@ -616,7 +620,7 @@ class Services:
                         for item in result:
                             if isinstance(item, notifications.AlertEvent):
                                 outbox.enqueue(conn, item, self.clock())
-                    if code:
+                    if code and notify:
                         self.db.notify_room(conn, code)
                     return result
             except DomainError as error:
@@ -751,7 +755,7 @@ class Services:
         if not applied:
             logger.info("Discarded a stale computer reply in room %s", code)
         self.coordinator.clear_reply(code, flight.request_id)
-        await self.hub.broadcast(code)
+        await self.hub.broadcast(code, notified=applied)
 
     def _is_current_game(self, code: str, game_id: int) -> bool:
         """True when ``game_id`` is still the room's current game (False when it cannot be read)."""
@@ -1578,7 +1582,7 @@ def _add_saved_routes(app: FastAPI) -> None:
 
         slot = await svc.mutate(code, action, viewer_token=body.token)
         asked = await svc.request_reply(code)
-        await svc.hub.broadcast(code)
+        await svc.hub.broadcast(code, notified=True)
         return _snapshot_with(svc, code, slot, asked.message)
 
     @app.post("/api/rooms/{code}/take-over-side")
@@ -1596,7 +1600,7 @@ def _add_saved_routes(app: FastAPI) -> None:
 
         slot = await svc.mutate(code, action, viewer_token=body.token)
         asked = await svc.request_reply(code)
-        await svc.hub.broadcast(code)
+        await svc.hub.broadcast(code, notified=True)
         return _snapshot_with(svc, code, slot, asked.message)
 
     @app.post("/api/rooms/{code}/best-line")
@@ -1722,7 +1726,7 @@ def _add_room_routes(app: FastAPI) -> None:
             return await _join_request_answer(svc, background, code, result)
         joined, colour, event, welcome = result
         if joined.created:
-            await svc.hub.broadcast(code)
+            await svc.hub.broadcast(code, notified=True)
             svc.schedule_alert(background, event)
         answer = {"code": code, "token": joined.token, "slot": joined.seat.slot, "colour": colour}
         if welcome:
@@ -1770,7 +1774,7 @@ def _add_room_routes(app: FastAPI) -> None:
         svc = services(request)
         moved, colour = await svc.mutate(code, action)
         await svc.hub.notify_seat_moved(code, moved.seat.slot, moved.old_token_hash)
-        await svc.hub.broadcast(code)
+        await svc.hub.broadcast(code, notified=True)
         return {"code": code, "token": moved.token, "slot": moved.seat.slot, "colour": colour}
 
 
@@ -1825,7 +1829,7 @@ async def _join_request_answer(svc: Services, background: BackgroundTasks, code:
                                outcome: rooms.JoinRequestOutcome, takeover: bool = False) -> JSONResponse:
     """After the join transaction: broadcast, alert seat A, and answer 202 or the refusal (BR2.1, BR2.5)."""
     if outcome.kind == "created" or outcome.lapsed:
-        await svc.hub.broadcast(code)
+        await svc.hub.broadcast(code, notified=True)
     if outcome.kind == "busy":
         raise DomainError(409, rooms.BUSY, error="busy")
     if outcome.kind == "declined_recently":
@@ -1861,7 +1865,7 @@ def _add_join_request_routes(app: FastAPI) -> None:
 
         change = await svc.mutate(code, action, viewer_token=body.token)
         if change.changed:
-            await svc.hub.broadcast(code)
+            await svc.hub.broadcast(code, notified=True)
             logger.info("Room %s switched to %s", code, change.mode)
         return svc.slot_snapshot(code, "A")
 
@@ -1892,7 +1896,7 @@ def _add_join_request_routes(app: FastAPI) -> None:
         done = await svc.mutate(code, action, viewer_token=body.token)
         logger.info("Room %s: the computer took over seat %s from a player who left", code, done.replaced_slot)
         asked = await svc.request_reply(code)  # FR2.1: the computer moves at once when it is its turn
-        await svc.hub.broadcast(code)
+        await svc.hub.broadcast(code, notified=True)
         return _snapshot_with(svc, code, "A", asked.message)
 
     @app.post("/api/rooms/{code}/takeover-request")
@@ -1936,7 +1940,7 @@ def _add_join_request_routes(app: FastAPI) -> None:
         if answer.displaced is not None:  # here at once; the broadcast demotes sockets on other instances
             await svc.hub.notify_seat_moved(code, *answer.displaced)
         if answer.kind != "none" or answer.lapsed:
-            await svc.hub.broadcast(code)
+            await svc.hub.broadcast(code, notified=True)
         if answer.kind == "none":
             error = DomainError(409, rooms.NO_PENDING)
             svc._attach_snapshot(code, body.token, error)
@@ -1951,7 +1955,7 @@ def _add_join_request_routes(app: FastAPI) -> None:
         code = rooms.normalize_code(code)
         svc = services(request)
         status, lapsed = await svc.mutate(
-            code, lambda conn, now: rooms.request_status(conn, code, body.requestToken, now))
+            code, lambda conn, now: rooms.request_status(conn, code, body.requestToken, now), notify=False)
         if lapsed:
             await svc.hub.broadcast(code)
         return status
@@ -1969,7 +1973,7 @@ def _add_game_routes(app: FastAPI) -> None:
         slot, changed, event = await svc.mutate(code, action, viewer_token=token)
         asked = await svc.request_reply(code) if reply else ReplyAsk()
         if changed or asked.asked:
-            await svc.hub.broadcast(code)
+            await svc.hub.broadcast(code, notified=True)
         if background is not None:
             svc.schedule_alert(background, event)
         return _snapshot_with(svc, code, slot, asked.message)
@@ -2164,7 +2168,7 @@ def _add_computer_routes(app: FastAPI, run_and_broadcast: Callable[..., Awaitabl
 
         slot = await svc.mutate(code, action, viewer_token=body.token)
         await svc.hub.send_event(code, {"type": "takeback"})  # BR7.2: before the new state
-        await svc.hub.broadcast(code)
+        await svc.hub.broadcast(code, notified=True)
         return svc.slot_snapshot(code, slot)
 
     @app.post("/api/rooms/{code}/resign")
