@@ -91,7 +91,7 @@ function applySnapshot(state, snapshot) {
   if (!isRoomView(state.view)) return state;
   if (state.code && snapshot.code && snapshot.code !== state.code) return state;
   const previous = state.snapshot;
-  if (!isCurrent(previous, snapshot)) return { ...state, transition: null };
+  if (!state.ahead && !isCurrent(previous, snapshot)) return { ...state, transition: null };
   let transition = null;
   if (previous && snapshot.game > previous.game) transition = "newGame";
   else if (previous && previous.game === snapshot.game && previous.status !== "finished" && snapshot.status === "finished") {
@@ -103,13 +103,17 @@ function applySnapshot(state, snapshot) {
     view: baseView(state, snapshot),
     transition,
     opened: !previous,
+    ahead: false,
   };
 }
 
 function becomeWatcher(state, noticeKey) {
   if (!isRoomView(state.view)) return state;
   const notices = addNotice(state.notices.filter((n) => !SEAT_NOTICES.has(n.key)), { key: noticeKey });
-  return { ...state, slot: null, watching: true, view: "watching", notices, transition: null };
+  // A pass-along board runs ahead of the server by the moves made here (local/local-play.js). They were
+  // not this device's to make any more, so the server's next snapshot counts, also with a lower version.
+  const ahead = Boolean(state.snapshot) && state.snapshot.mode === "pass_along";
+  return { ...state, slot: null, watching: true, view: "watching", notices, transition: null, ahead };
 }
 
 function toLobby(state, error, code) {

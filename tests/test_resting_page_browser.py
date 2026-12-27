@@ -146,6 +146,25 @@ def test_pass_along_has_no_socket_until_its_link_is_shared(live_server, browser)
     assert page.problems() == []
 
 
+def test_a_quiet_pass_along_page_that_lost_its_seat_goes_on_watching(live_server, browser):
+    """The seat goes to another device by a link made in another tab: this page hears nothing until its next move."""
+    page = _page(browser, "one device", live_server)
+    _pass_along(page, live_server)
+    page.wait("window.__open() === 0", what="pass-along without a socket")
+    taken = page.js("""(async () => {
+      const code = location.pathname.slice(3);
+      const { createSeatStore } = await import('/static/js/seat-store.js');
+      const post = async (path, body) => (await fetch(`/api/rooms/${code}/${path}`,
+        {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json();
+      const { continueToken } = await post('continue-link', {token: createSeatStore().get(code).token});
+      return (await post('continue', {continueToken})).token;
+    })()""")
+    assert taken
+    page.move("e2e4")
+    page.wait("window.__open() === 1", what="a socket for the page that only watches now")
+    page.wait(f"{PIECE_ON.format(square='e2')} === 'P' && {PIECE_ON.format(square='e4')} === ''", what="the server's board")
+
+
 def test_a_lobby_nobody_uses_stops_asking(live_server, browser):
     page = _page(browser, "lobby", live_server)
     page.cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": """

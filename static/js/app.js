@@ -716,11 +716,11 @@ export function startApp({
 
   /**
    * 2026-12-27: pass-along is played on this device, so it needs no socket (an open one keeps the
-   * database awake), unless a friend may be asking to join: a request waits, or the link was shared
+   * database awake), unless the seat is gone and it only watches, or a friend may be asking to join: a request waits, or the link was shared
    * from here. Without one, a request shows with the next move, or when the page is shown again.
    */
   function needsLive() {
-    return !covers(state.snapshot) || Boolean(state.snapshot.joinRequest) || linkWasShared(state.code);
+    return state.watching || !covers(state.snapshot) || Boolean(state.snapshot.joinRequest) || linkWasShared(state.code);
   }
 
   function syncLive() {
