@@ -284,3 +284,22 @@ test("after the switch the stand-in's button reads Stop the computer, and the sw
   assert.equal(viewModel(snap(REPLACED)).passAlong.stopLabel, STOP_COMPUTER_LABEL);
   assert.equal(announcement(snap({ ...LEFT, mode: "online" }), snap(REPLACED), "white"), REPLACED_ANNOUNCEMENT);
 });
+
+test("a resting page says so and takes no moves; pass-along and a finished game are not touched", () => {
+  const paused = viewModel(snap(), { connection: "paused" });
+  assert.equal(paused.status.text, STATUS_TEXT.paused);
+  assert.equal(paused.status.sub, "Tap anywhere to see the latest move.");
+  assert.deepEqual([paused.board.interactive, paused.dimmed], [false, true]);
+  const over = viewModel(snap({ status: "finished", result: "1-0", endReason: "checkmate" }), { connection: "paused" });
+  assert.notEqual(over.status.text, STATUS_TEXT.paused);
+  assert.equal(over.dimmed, false);
+  const alone = viewModel(snap({ mode: "pass_along" }), { connection: "paused" });
+  assert.deepEqual([alone.board.interactive, alone.dimmed], [true, false]);
+});
+
+test("the notifications reminder offers its button, and goes when the game is over", () => {
+  const notices = [{ key: "notificationsOff" }, { key: "notificationsBlocked" }];
+  assert.deepEqual(viewModel(snap(), { notices }).notices.map((n) => [n.text, n.action]),
+    [[NOTICES.notificationsOff, "notifications"], [NOTICES.notificationsBlocked, "dismiss"]]);
+  assert.deepEqual(viewModel(snap({ status: "finished", result: "1-0", endReason: "resignation" }), { notices }).notices, []);
+});

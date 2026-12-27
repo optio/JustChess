@@ -77,6 +77,9 @@ client:
   computer_retry_limit: 3            # how many times the page asks the computer again before "The computer didn't answer." (0 to 20)
   computer_retry_delay_seconds: 5    # the wait between those tries (1 to 300)
   join_poll_seconds: 3               # how often a visitor's page checks whether its join request was answered (1 to 60)
+  # An open page keeps the database awake. These two let it rest; the page reconnects when it is used again.
+  hidden_pause_seconds: 60           # a game page in the background disconnects after this long (0 to 86400; 0 = never)
+  idle_pause_seconds: 300            # a page nobody uses stops: a game disconnects, the lobby stops refreshing (0 to 86400; 0 = never)
 
 endgames:
   # The endgame trainer (/learn, Endgames tab): the computer defends every position at this strength.

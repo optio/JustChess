@@ -149,7 +149,7 @@ export function reduce(state, event) {
     case "joinFailed":
       return toLobby(state, event.message || "Couldn't reach the server. Try again.", state.code);
     case "connection":
-      if (event.value !== "open" && event.value !== "reconnecting") throw new TypeError(`connection must be open or reconnecting`);
+      if (!["open", "reconnecting", "paused"].includes(event.value)) throw new TypeError("connection must be open, reconnecting or paused");
       if (!isRoomView(state.view) || state.connection === event.value) return state;
       return { ...state, connection: event.value };
     case "renamed":

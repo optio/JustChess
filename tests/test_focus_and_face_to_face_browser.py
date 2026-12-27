@@ -154,6 +154,8 @@ def test_escape_first_drops_the_selection_then_leaves_focus_mode(live_server, br
 def test_focus_mode_keeps_the_join_request_and_the_result(live_server, browser):
     page = Page(browser, "creator", viewport=(390, 844, True))
     _pass_along(page, live_server)
+    page.click("share")  # a shared link keeps the page listening for a friend
+    page.click("share-close")
     page.click("focus-open")
     friend = Page(browser, "friend")
     friend.go(page.js("location.href"))

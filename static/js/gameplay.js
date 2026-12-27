@@ -10,7 +10,8 @@
  *
  * Keys (all milliseconds or counts): captureAnimationMs (the capture shrink-and-fade; reduced motion
  * still turns it off), yourGamesRefreshMs (the lobby's "Your games" refresh), computerRetryLimit and
- * computerRetryDelayMs (the page's computer-move retries), joinPollMs (the joiner's request poll).
+ * computerRetryDelayMs (the page's computer-move retries), joinPollMs (the joiner's request poll),
+ * hiddenPauseMs and idlePauseMs (when an unused page disconnects, live.js; 0 = never).
  * A missing or broken shell value never stops the page: the built-in values apply.
  */
 
@@ -22,6 +23,8 @@ export const CLIENT_DEFAULTS = Object.freeze({
   computerRetryLimit: 3,
   computerRetryDelayMs: 5_000,
   joinPollMs: 3_000,
+  hiddenPauseMs: 60_000,
+  idlePauseMs: 300_000,
 });
 
 const RANGES = Object.freeze({
@@ -32,6 +35,8 @@ const RANGES = Object.freeze({
   computerRetryLimit: [0, 20],
   computerRetryDelayMs: [1_000, 300_000],
   joinPollMs: [1_000, 60_000],
+  hiddenPauseMs: [0, 86_400_000],
+  idlePauseMs: [0, 86_400_000],
 });
 
 export const CONFIG_ELEMENT_ID = "gameplay-config";

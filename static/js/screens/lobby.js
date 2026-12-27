@@ -101,7 +101,7 @@ function gameRow(model, key) {
  * request time and rows, so the 30 s cap holds for the page and a returning
  * lobby shows the known rows at once instead of a blank panel.
  */
-function createYourGames({ api, seats, now = Date.now, win = window, doc = document, memory = {} }, onOpenGame) {
+function createYourGames({ api, seats, now = Date.now, win = window, doc = document, memory = {}, activity = null }, onOpenGame) {
   const panel = make("section", { className: "your-games sheet", "aria-labelledby": "your-games-title", "data-testid": "your-games" });
   const title = make("h2", { className: "sheet-title your-games-title", id: "your-games-title" }, "Your games");
   const status = make("p", { className: "your-games-status", "aria-live": "polite", "data-testid": "your-games-status" });
@@ -191,7 +191,19 @@ function createYourGames({ api, seats, now = Date.now, win = window, doc = docum
   retry.addEventListener("click", onRetry);
   list.addEventListener("click", onListClick);
   doc.addEventListener("visibilitychange", onVisibility);
-  timer = win.setInterval(() => refresh(), clientGameplay().yourGamesRefreshMs); // gameplay.yaml, 60 s built in
+  // 2026-12-27: a lobby nobody uses stops asking, so the database can sleep; the next use refreshes it.
+  let resting = false;
+  function tick() {
+    const { idlePauseMs } = clientGameplay();
+    if (activity && idlePauseMs > 0 && activity.idleFor() >= idlePauseMs) resting = true;
+    else refresh();
+  }
+  const unsubscribeActivity = activity ? activity.subscribe(() => {
+    if (!resting) return;
+    resting = false;
+    refresh();
+  }) : () => {};
+  timer = win.setInterval(tick, clientGameplay().yourGamesRefreshMs); // gameplay.yaml, 60 s built in
   if (rows.length) render("listed");
   refresh();
 
@@ -201,6 +213,7 @@ function createYourGames({ api, seats, now = Date.now, win = window, doc = docum
     destroy() {
       destroyed = true;
       win.clearInterval(timer);
+      unsubscribeActivity();
       retry.removeEventListener("click", onRetry);
       list.removeEventListener("click", onListClick);
       doc.removeEventListener("visibilitychange", onVisibility);

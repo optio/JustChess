@@ -112,6 +112,7 @@
 
 import { NETWORK_MESSAGE, createApi, normalizeCode, INVALID_CODE_MESSAGE } from "./api.js";
 import { callSafely, hooks, runBeforeMove, setHook } from "./hooks.js";
+import { createActivity } from "./activity.js";
 import { createLive, socketUrl } from "./live.js";
 import { createBlunderHook, dangerOf } from "./blunder.js";
 import { createNotifications } from "./notifications.js";
@@ -147,6 +148,7 @@ import { playWinSequence } from "./screens/win-sequence.js";
 export const CREATE_FAILED = "Could not create a room. Try again.";
 export const SEAT_REFUSED = "This isn't your seat"; // same text as room-flow.js and U1
 export const NEEDS_INTERNET = "This needs an internet connection. The game itself goes on without it.";
+const SHARED_KEY = "justchess.shared.v1"; // rooms whose link was shared from this tab
 const LOCAL_HASH = "#pass-along=";
 const LOBBY_TITLE = "JustChess — Play a friend. Play the computer. Get better.";
 const LEARN_TITLE = "Learn an opening — JustChess";
@@ -235,6 +237,10 @@ export function startApp({
   let state = initialState();
   let screen = null; // { kind: "lobby" | "game", ui }
   let live = null;
+  let liveRoom = null; // { code, token }: what the socket is for, also while a pass-along room needs none
+  const activity = createActivity({ win });
+  const remindersClosed = new Set(); // rooms where the player closed the notifications reminder
+  let reloaded = win.performance?.getEntriesByType?.("navigation")[0]?.type === "reload";
   let roomToken = null;
   let roomGeneration = 0;
   let endRun = null;
@@ -375,7 +381,7 @@ export function startApp({
         onLearn: openLearn,
         onOpenGame: joinByCode,
         onPlayOffline: openOfflineGame,
-        games: { api, seats, win, doc, memory: yourGamesMemory },
+        games: { api, seats, win, doc, memory: yourGamesMemory, activity },
         labels: settings.get("labels"),
       });
     } else ui = createGameScreen(appRoot, {
@@ -430,6 +436,8 @@ export function startApp({
         onShareResult: shareResult,
         onShareLink: shareInvite,
         onStartNew: startGame,
+        onTurnOnNotifications: turnOnNotifications,
+        onDismissNotice: closeReminder,
         onContinueLink: makeContinueLink,
         onCopy: (text) => copyText(text, { navigator: win.navigator }),
         blunderTip,
@@ -562,11 +570,12 @@ export function startApp({
     state = reduce(state, event);
     if (state === previous) return;
     if (state.view === "lobby" || state.view === "notFound") {
-      if (live) closeRoom();
+      if (liveRoom) closeRoom();
       renderLobbyView();
     } else {
       renderRoom(previous);
     }
+    syncLive();
   }
 
   // --- rooms --------------------------------------------------------------------
@@ -594,7 +603,7 @@ export function startApp({
         poller.stop();
         if (seat) {
           stopJoiner();
-          player.attach(code, seat.token).finally(() => openRoom(code));
+          player.attach(code, seat.token).finally(() => openRoom(code, null, { returning: false }));
           return;
         }
         showJoiner(JOINER_TEXT[phase] || JOINER_TEXT.unknown, false);
@@ -653,7 +662,7 @@ export function startApp({
         const seat = settleRequest({ seats, requests, code, requestToken, status: phase, slot });
         takeover.poller = null;
         setTakeover(phase);
-        if (seat) player.attach(code, seat.token).finally(() => openRoom(code));
+        if (seat) player.attach(code, seat.token).finally(() => openRoom(code, null, { returning: false }));
       },
     });
     takeover.poller = poller;
@@ -676,7 +685,7 @@ export function startApp({
     if (state.code) seats.remove(state.code);
     roomToken = null;
     notify.setSeat(null);
-    if (live) live.setToken(null);
+    watchOnly();
     dispatch({ type: "seatMoved", notice: "handedOver" });
   }
 
@@ -692,6 +701,7 @@ export function startApp({
     blunderTip.close();
     if (live) live.close();
     live = null;
+    liveRoom = null;
     roomToken = null;
     notify.setSeat(null);
     wasYourMove = false;
@@ -700,22 +710,117 @@ export function startApp({
 
   function connectLive(code, token, generation) {
     if (generation !== roomGeneration) return;
+    liveRoom = { code, token };
+    syncLive();
+  }
+
+  /**
+   * 2026-12-27: pass-along is played on this device, so it needs no socket (an open one keeps the
+   * database awake), unless a friend may be asking to join: a request waits, or the link was shared
+   * from here. Without one, a request shows with the next move, or when the page is shown again.
+   */
+  function needsLive() {
+    return !covers(state.snapshot) || Boolean(state.snapshot.joinRequest) || linkWasShared(state.code);
+  }
+
+  function syncLive() {
+    if (!liveRoom) return;
+    if (needsLive()) {
+      if (!live) startLive(liveRoom);
+    } else if (live) {
+      live.close();
+      live = null;
+      dispatch({ type: "connection", value: "open" });
+    }
+  }
+
+  /** This device holds no seat any more: its socket only watches. */
+  function watchOnly() {
+    if (liveRoom) liveRoom.token = null;
+    if (live) live.setToken(null);
+  }
+
+  /** Read a pass-along room that has no socket once: a join request may wait there. */
+  async function readQuietRoom() {
+    if (!liveRoom || live || !roomToken) return;
+    const generation = roomGeneration;
+    const read = await api.state(liveRoom.code, roomToken);
+    if (generation === roomGeneration && read.ok) receive(read.data);
+  }
+
+  function linkWasShared(code) {
+    try {
+      return JSON.parse(win.sessionStorage.getItem(SHARED_KEY) || "[]").includes(code);
+    } catch {
+      return true; // not known: stay reachable
+    }
+  }
+
+  function noteLinkShared(code) {
+    if (linkWasShared(code)) return;
+    try {
+      const codes = JSON.parse(win.sessionStorage.getItem(SHARED_KEY) || "[]");
+      win.sessionStorage.setItem(SHARED_KEY, JSON.stringify([...codes, code].slice(-50)));
+    } catch {
+      /* without storage linkWasShared answers true */
+    }
+  }
+
+  // --- the notifications reminder (2026-12-27) ---------------------------------------
+
+  /** Back in a game after being away: without notifications this player missed what happened. */
+  function remindOfNotifications() {
+    const key = remindersClosed.has(state.code) ? null : notify.reminder(state.snapshot);
+    if (key) dispatch({ type: "notice", notice: { key } });
+  }
+
+  function closeReminder(key) {
+    remindersClosed.add(state.code);
+    dispatch({ type: "dismissNotice", key });
+  }
+
+  /** Called inside the click: the browser only then lets a page ask for permission. */
+  async function turnOnNotifications(key) {
+    let on = false;
+    try {
+      on = await notify.toggle(true);
+    } catch (error) {
+      console.warn("JustChess: notifications could not be turned on", error && error.message);
+    }
+    settings.set("notifications", on);
+    dispatch({ type: "dismissNotice", key });
+    if (on) game()?.flash("Notifications are on");
+    else if (notify.reminder(state.snapshot) === "notificationsBlocked") remindOfNotifications(); // say how to allow them
+  }
+
+  const game = () => (screen && screen.kind === "game" ? screen.ui : null);
+
+  function startLive({ code, token }) {
+    const { hiddenPauseMs, idlePauseMs } = clientGameplay();
     live = createLive({
       url: socketUrl(win.location, code),
       token,
       WebSocketImpl,
+      activity,
+      hiddenPauseMs,
+      idlePauseMs,
+      onReturn: remindOfNotifications,
       onState: receive,
       onSeatMoved: () => {
         if (roomToken === null) return; // already watching (this device handed its seat over)
         seats.remove(code);
         localPlay.forget(code);
         roomToken = null;
+        if (liveRoom) liveRoom.token = null;
         notify.setSeat(null);
         dispatch(handingOver ? { type: "seatMoved", notice: "handedOver" } : { type: "seatMoved" });
       },
       onConnection: (value) => {
         dispatch({ type: "connection", value });
-        if (value === "open") localPlay.wake();
+        if (value !== "open") return;
+        localPlay.wake();
+        maybeResumeComputer(); // what the computer still had to do when the page went to rest
+        maybeWatchStep();
       },
       onNotFound: () => {
         seats.remove(code);
@@ -754,8 +859,10 @@ export function startApp({
     }
   }
 
-  async function openRoom(code, created = null) {
+  async function openRoom(code, created = null, { returning = !created } = {}) {
     closeRoom();
+    const cameBack = returning && !reloaded && Boolean(seats.get(code));
+    reloaded = false;
     const generation = roomGeneration;
     const continueToken = parseContinueFragment(win.location.hash);
     if (win.location.hash) win.history.replaceState(null, "", `/r/${code}`);
@@ -816,6 +923,7 @@ export function startApp({
     else if (read.status === 404) return dispatch({ type: "notFound" });
     // any other failure: the socket's first state message brings the snapshot
     connectLive(code, roomToken, generation);
+    if (cameBack) remindOfNotifications();
   }
 
   // --- pass-along without internet (2026-12-26; local/local-play.js) ----------------
@@ -874,8 +982,26 @@ export function startApp({
 
   win.addEventListener("online", () => {
     localPlay.wake();
+    if (live) live.wake();
+    else readQuietRoom();
     showOfflineOffer();
     redrawGame();
+  });
+  // A push reached this device while its page rests (sw.js): show what happened.
+  win.navigator.serviceWorker?.addEventListener?.("message", ({ data }) => {
+    if (!data || data.type !== "room-event" || data.code !== state.code || doc.hidden) return;
+    if (live) live.wake();
+    else readQuietRoom();
+  });
+  let hiddenAt = null;
+  doc.addEventListener("visibilitychange", () => {
+    if (doc.hidden) {
+      hiddenAt = Date.now();
+      return;
+    }
+    const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+    hiddenAt = null;
+    if (!live && away >= clientGameplay().hiddenPauseMs) readQuietRoom();
   });
   win.addEventListener("offline", () => {
     showOfflineOffer();
@@ -1082,7 +1208,7 @@ export function startApp({
 
   /** FR7.1: while not paused, ask for the next computer move a few seconds after the last one. */
   function maybeWatchStep() {
-    if (!watching() || watchUi.paused || watchUi.calling || watchUi.timer !== null) return;
+    if (!watching() || state.connection === "paused" || watchUi.paused || watchUi.calling || watchUi.timer !== null) return;
     if (state.snapshot.computer && state.snapshot.computer.state !== "idle") return;
     const generation = roomGeneration;
     watchUi.timer = win.setTimeout(() => {
@@ -1186,7 +1312,7 @@ export function startApp({
     if (state.code) seats.remove(state.code);
     roomToken = null;
     notify.setSeat(null);
-    if (live) live.setToken(null);
+    watchOnly();
     dispatch({ type: "seatLost" });
   }
 
@@ -1196,6 +1322,7 @@ export function startApp({
     if (outcome.snapshot) receive(outcome.snapshot);
     if (outcome.seatLost) {
       roomToken = null;
+      if (liveRoom) liveRoom.token = null;
       notify.setSeat(null);
       dispatch({ type: "seatLost" });
       return;
@@ -1261,6 +1388,10 @@ export function startApp({
     if (covers(state.snapshot) && !(await serverHasGame())) return { ok: false, message: NEEDS_INTERNET };
     if (!state.code || !roomToken) return { ok: false, message: "Only a seated player can make a continue link." };
     const answer = await api.continueLink(state.code, roomToken);
+    if (answer.ok) { // the other device may take this seat any moment
+      noteLinkShared(state.code);
+      syncLive();
+    }
     if (answer.ok && answer.data && typeof answer.data.continueToken === "string") {
       return { ok: true, url: continueUrl(origin, state.code, answer.data.continueToken) };
     }
@@ -1286,6 +1417,8 @@ export function startApp({
   /** BR3.1: Share opens the dialog over an unchanged game screen. */
   function shareInvite() {
     if (!state.code) return;
+    noteLinkShared(state.code);
+    syncLive();
     shareDialog.open(shareDialogState());
   }
 
@@ -1317,6 +1450,7 @@ export function startApp({
   });
   win.addEventListener("popstate", () => route());
   settings.subscribe((key, value) => {
+    if (key === "notifications" && value) dispatch({ type: "dismissNotice", key: "notificationsOff" });
     if (key === "labels" && screen && screen.kind === "lobby") screen.ui.setLabels(value);
   });
 

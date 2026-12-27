@@ -148,8 +148,9 @@ class LiveHub:
             logger.exception("Database error while composing a snapshot for room %s", code)
         return None
 
-    async def broadcast(self, code: str) -> None:
-        if self.coordination:
+    async def broadcast(self, code: str, *, notified: bool = False) -> None:
+        """Tell every instance's sockets. ``notified``: the change's own transaction already told the others."""
+        if self.coordination and not notified:
             self.coordination.publish(code)
         await self.broadcast_local(code)
 

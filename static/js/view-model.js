@@ -8,7 +8,7 @@
  * directly (BR3.1), so every rule below is testable in Node.
  *
  * ctx: {
- *   connection: "open" | "reconnecting",
+ *   connection: "open" | "reconnecting" | "paused",
  *   watching:   boolean   this device holds no seat (room full, seat moved, seat lost)
  *   notices:    [{ key, colour? }]  from the screen state (screen-state.js)
  *   takeover:   null | { phase }   the watcher's own takeover request (2026-11-23)
@@ -111,6 +111,7 @@ export const REPLACED_ANNOUNCEMENT = "The computer now plays your opponent's sid
 
 export const STATUS_TEXT = Object.freeze({
   reconnecting: "Reconnecting…",
+  paused: "Paused",
   waiting: "Waiting for your opponent. Send them the link.",
   waitingWatcher: "Waiting for the second player.",
   watching: "You're watching",
@@ -127,6 +128,8 @@ export const NOTICES = Object.freeze({
   seatLost: "This device is no longer seated in this game.",
   continueExpired: "This continue link has expired or was already used.",
   welcomeBack: "The computer played for you while you were away. You're back in the game.", // issue #2, FR6.2
+  notificationsOff: "While you were away, this page couldn't tell you about new moves. Turn on notifications to hear when it's your turn.",
+  notificationsBlocked: "While you were away, this page couldn't tell you about new moves. Notifications are blocked: allow them for this site in your browser's settings.",
   playedElsewhere: "This game was played on somewhere else. The board shows that game; the moves made here without internet were dropped.",
 });
 
@@ -264,6 +267,9 @@ function statusOf(snapshot, ctx, seat, yourMove) {
     const text = title === FALLBACK_TITLE ? FALLBACK_TITLE : `${FALLBACK_TITLE} — ${title}`;
     return { text, sub, tone: "surface", dot: null };
   }
+  if (ctx.connection === "paused") { // live.js: nobody used the page for a while
+    return { text: STATUS_TEXT.paused, sub: "Tap anywhere to see the latest move.", tone: "surface", dot: "hollow" };
+  }
   if (ctx.connection === "reconnecting") {
     return { text: STATUS_TEXT.reconnecting, sub: "Your game is safe. Trying again…", tone: "surface", dot: "hollow" };
   }
@@ -305,7 +311,7 @@ function statusOf(snapshot, ctx, seat, yourMove) {
 
 /** P2 U4 BR8.2: a playing computer game's status while the computer is unavailable or to move, else null. */
 function computerStatus(snapshot, ctx, yourMove) {
-  if (snapshot.status !== "playing" || ctx.connection === "reconnecting") return null;
+  if (snapshot.status !== "playing" || ctx.connection !== "open") return null;
   const computer = snapshot.computer;
   if (computer.state === "unavailable") return { text: computerStatusText(computer), sub: null, tone: "surface", dot: "hollow" };
   if (yourMove) return null;
@@ -446,9 +452,13 @@ export function noticeText(notice) {
   return Object.hasOwn(NOTICES, notice.key) ? NOTICES[notice.key] : null;
 }
 
-function noticesOf(ctx) {
+const NOTICE_ACTIONS = Object.freeze({ seatsTaken: "startNew", notificationsOff: "notifications", notificationsBlocked: "dismiss" });
+
+function noticesOf(ctx, snapshot) {
+  const over = snapshot.status === "finished"; // nothing more to be notified of
   return (ctx.notices || [])
-    .map((notice) => ({ key: notice.key, text: noticeText(notice), action: notice.key === "seatsTaken" ? "startNew" : null }))
+    .filter((notice) => !over || !["notificationsOff", "notificationsBlocked"].includes(notice.key))
+    .map((notice) => ({ key: notice.key, text: noticeText(notice), action: NOTICE_ACTIONS[notice.key] || null }))
     .filter((notice) => notice.text);
 }
 
@@ -480,14 +490,14 @@ export function viewModel(snapshot, ctx = {}) {
       faceToFace: passAlong,
     },
     playing,
-    dimmed: context.connection === "reconnecting" && !passAlong, // the last known board may be behind
+    dimmed: context.connection !== "open" && !passAlong && !(context.connection === "paused" && snapshot.status === "finished"), // the last known board may be behind
     status,
     claims: claimsOf(snapshot, seat, yourMove),
     scoresheet: scoresheetOf(snapshot),
     score: scoreOf(snapshot, seat),
     players: playersOf(snapshot, seat),
     overlay: overlayOf(snapshot, seat),
-    notices: noticesOf(context),
+    notices: noticesOf(context, snapshot),
     yourMove,
     seat,
     passAlong: controlsFor(snapshot, { watching: !seat }),

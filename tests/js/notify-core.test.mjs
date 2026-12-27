@@ -154,6 +154,7 @@ function loadWorker({ clients = [] } = {}) {
   const shown = [];
   const opened = [];
   const focused = [];
+  const told = [];
   const self = {
     location: { origin: ORIGIN },
     addEventListener: (type, fn) => { listeners[type] = fn; },
@@ -161,7 +162,7 @@ function loadWorker({ clients = [] } = {}) {
     registration: { showNotification: async (title, options) => { shown.push({ title, options }); } },
     clients: {
       claim: () => Promise.resolve(),
-      matchAll: async () => clients.map((client) => ({ ...client, focus: async () => { focused.push(client.url); } })),
+      matchAll: async () => clients.map((client) => ({ ...client, focus: async () => { focused.push(client.url); }, postMessage: (message) => { told.push({ ...message }); } })),
       openWindow: async (url) => { opened.push(url); },
     },
   };
@@ -172,7 +173,7 @@ function loadWorker({ clients = [] } = {}) {
     listeners[type]({ ...event, waitUntil: (promise) => { pending = promise; } });
     await pending;
   }
-  return { fire, shown, opened, focused };
+  return { fire, shown, opened, focused, told };
 }
 
 test("the worker shows each push with its tag, and a tap focuses or opens the room", async () => {
@@ -182,6 +183,7 @@ test("the worker shows each push with its tag, and a tap focuses or opens the ro
   assert.equal(worker.shown.length, 1);
   assert.equal(worker.shown[0].options.tag, `${CODE}:move:1:1`);
   assert.equal(worker.shown[0].options.silent, false);
+  assert.deepEqual(worker.told, [{ type: "room-event", code: CODE }], "a resting page hears that something happened");
 
   await worker.fire("notificationclick", { notification: { data: { url: `/r/${CODE}` }, close() {} } });
   assert.deepEqual(worker.focused, [`${ORIGIN}/r/${CODE}`]);

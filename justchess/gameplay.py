@@ -67,7 +67,8 @@ DEFAULTS: dict = {
     "rooms": {"claim_win_away_hours": 24, "idle_room_delete_days": 30, "creator_colour": "random"},
     "blunder_check": {"time_budget_ms": 250},
     "client": {"selected_piece_percent": 110, "confetti_ms": 1800, "capture_animation_ms": 260, "your_games_refresh_seconds": 60, "computer_retry_limit": 3,
-               "computer_retry_delay_seconds": 5, "join_poll_seconds": 3},
+               "computer_retry_delay_seconds": 5, "join_poll_seconds": 3,
+               "hidden_pause_seconds": 60, "idle_pause_seconds": 300},
     "endgames": {"defender_skill": 20, "defender_think_seconds": 1.0, "hold_moves": 30, "max_plies": 300,
                  "play_per_minute": 30, "refusal_queue": 16, "wait_limit_seconds": 30},
 }
@@ -130,7 +131,8 @@ SPEC: dict = {
     "blunder_check": {"time_budget_ms": _integer(10, 10000)},
     "client": {"selected_piece_percent": _integer(100, 120), "confetti_ms": _integer(0, 5000), "capture_animation_ms": _integer(0, 2000), "your_games_refresh_seconds": _number(10, 3600),
                "computer_retry_limit": _integer(0, 20), "computer_retry_delay_seconds": _number(1, 300),
-               "join_poll_seconds": _number(1, 60)},
+               "join_poll_seconds": _number(1, 60), "hidden_pause_seconds": _number(0, 86400),
+               "idle_pause_seconds": _number(0, 86400)},
     "endgames": {"defender_skill": _integer(0, 20), "defender_think_seconds": _number(0.05, 10),
                  "hold_moves": _integer(1, 200), "max_plies": _integer(10, 1000), "play_per_minute": _integer(1, 1000),
                  "refusal_queue": _integer(0, 1000), "wait_limit_seconds": _number(1, 300)},
@@ -261,6 +263,8 @@ def _build(values: dict, source: str) -> Gameplay:
             "computerRetryLimit": client["computer_retry_limit"],
             "computerRetryDelayMs": round(client["computer_retry_delay_seconds"] * 1000),
             "joinPollMs": round(client["join_poll_seconds"] * 1000),
+            "hiddenPauseMs": round(client["hidden_pause_seconds"] * 1000),
+            "idlePauseMs": round(client["idle_pause_seconds"] * 1000),
         },
         endgames=EndgameSettings(
             defender_skill=endgame["defender_skill"],

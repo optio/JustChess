@@ -4,6 +4,7 @@
  *   const live = createLive({ url, token, WebSocketImpl, onState, onSeatMoved,
  *                             onConnection, onNotFound, timers, visibility })
  *   live.setToken(token)   use another seat token (or null) from now on; reconnects
+ *   live.wake()            end a rest, or skip the wait before the next retry
  *   live.close()           stop for good (leaving the room)
  *
  * - On open it sends { type: "hello", token?, visible }. A watcher sends no
@@ -25,6 +26,14 @@
  *   onComputer({ state, queuePosition }) (the reply moved up the queue or its
  *   search started) and { type: "takeback" } to onTakeback(); the state that
  *   follows a takeback arrives as a normal "state" message.
+ *
+ * Resting (2026-12-27): an open socket keeps the database awake, which costs its
+ * owner compute time. So the socket closes, with onConnection("paused"), when
+ *   - the page has been in the background for hiddenPauseMs, or
+ *   - nobody has used the page and no new position has arrived for idlePauseMs
+ *     (activity.js); 0 switches either off.
+ * Showing or using the page, or live.wake(), connects again. onReturn() fires when
+ * that ends a rest, or a stay in the background as long as one.
  *
  * Everything the browser provides is injectable (WebSocketImpl, timers,
  * visibility) so tests/js/live.test.mjs drives it with fakes.
@@ -97,6 +106,11 @@ export function createLive({
   onTakeback = noop,
   timers = defaultTimers(),
   visibility = defaultVisibility(),
+  activity = null,
+  hiddenPauseMs = 0,
+  idlePauseMs = 0,
+  now = Date.now,
+  onReturn = noop,
 } = {}) {
   if (typeof url !== "string" || !url) throw new TypeError("createLive needs the socket url");
   if (typeof WebSocketImpl !== "function") throw new TypeError("createLive needs a WebSocket implementation");
@@ -108,6 +122,11 @@ export function createLive({
   let closed = false;
   let last = null; // { game, version } of the newest state passed on
   let connected = false;
+  let paused = false;
+  let hiddenTimer = null;
+  let hiddenSince = null; // when the page went to the background
+  let idleTimer = null;
+  let usedAt = now();
 
   function send(message) {
     if (!socket || socket.readyState !== 1) return false;
@@ -153,6 +172,7 @@ export function createLive({
         onConnection("open");
       }
       if (isOlder(snapshot)) return;
+      if (!last || snapshot.game !== last.game || snapshot.version !== last.version) usedAt = now(); // the game goes on
       last = { game: snapshot.game, version: snapshot.version };
       onState(snapshot);
     } else if (message.type === "seat-moved") {
@@ -193,6 +213,84 @@ export function createLive({
     scheduleRetry();
   }
 
+  function dropSocket() {
+    const old = socket;
+    socket = null;
+    stopPing();
+    connected = false;
+    if (retryTimer !== null) timers.clearTimeout(retryTimer);
+    retryTimer = null;
+    attempt = 0;
+    if (!old) return;
+    try {
+      old.close(1000);
+    } catch {
+      /* already closing */
+    }
+  }
+
+  // --- resting ---------------------------------------------------------------------
+
+  function pause() {
+    if (closed || paused) return;
+    paused = true;
+    stopIdleTimer();
+    stopHiddenTimer();
+    dropSocket();
+    onConnection("paused");
+  }
+
+  function wake() {
+    if (closed) return;
+    usedAt = now();
+    if (paused) {
+      paused = false;
+      onConnection("reconnecting");
+      connect();
+      watchIdle();
+      onReturn();
+    } else if (retryTimer !== null) {
+      dropSocket();
+      connect();
+    }
+  }
+
+  function stopIdleTimer() {
+    if (idleTimer !== null) timers.clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+
+  function watchIdle() {
+    stopIdleTimer();
+    if (closed || paused || !(idlePauseMs > 0)) return;
+    const left = usedAt + idlePauseMs - now();
+    if (left <= 0) return pause();
+    idleTimer = timers.setTimeout(() => {
+      idleTimer = null;
+      watchIdle();
+    }, left);
+  }
+
+  function stopHiddenTimer() {
+    if (hiddenTimer !== null) timers.clearTimeout(hiddenTimer);
+    hiddenTimer = null;
+  }
+
+  function onHidden() {
+    if (hiddenSince !== null) return; // visibilitychange and pagehide both report it
+    hiddenSince = now();
+    if (hiddenPauseMs > 0) hiddenTimer = timers.setTimeout(pause, hiddenPauseMs);
+  }
+
+  function onShown() {
+    const away = hiddenSince === null ? 0 : now() - hiddenSince;
+    hiddenSince = null;
+    stopHiddenTimer();
+    // A phone freezes a hidden page, timers included: the rest is taken as had, and the dead socket replaced.
+    if (hiddenPauseMs > 0 && away >= hiddenPauseMs) pause();
+    wake();
+  }
+
   function connect() {
     if (closed) return;
     let ws;
@@ -222,48 +320,39 @@ export function createLive({
     };
   }
 
-  const unsubscribeVisibility = visibility ? visibility.subscribe((visible) => send({ type: "visibility", visible })) : noop;
+  const unsubscribeVisibility = visibility ? visibility.subscribe((visible) => {
+    send({ type: "visibility", visible });
+    if (visible) onShown();
+    else onHidden();
+  }) : noop;
+  const unsubscribeActivity = activity ? activity.subscribe(() => {
+    if (paused && visibleNow()) wake();
+    else usedAt = now();
+  }) : noop;
 
   connect();
+  if (!visibleNow()) onHidden();
+  watchIdle();
 
   return {
     setToken(next) {
       currentToken = next || null;
       if (closed) return;
-      const old = socket;
-      socket = null;
-      stopPing();
-      connected = false;
-      if (old) {
-        try {
-          old.close(1000);
-        } catch {
-          /* already closing */
-        }
-      }
-      if (retryTimer !== null) {
-        timers.clearTimeout(retryTimer);
-        retryTimer = null;
-      }
-      attempt = 0;
+      dropSocket();
+      paused = false;
+      usedAt = now();
       connect();
+      watchIdle();
     },
+    wake,
     close() {
       if (closed) return;
       closed = true;
-      stopPing();
-      if (retryTimer !== null) timers.clearTimeout(retryTimer);
-      retryTimer = null;
+      dropSocket();
+      stopHiddenTimer();
+      stopIdleTimer();
       unsubscribeVisibility();
-      if (socket) {
-        const old = socket;
-        socket = null;
-        try {
-          old.close(1000);
-        } catch {
-          /* already closing */
-        }
-      }
+      unsubscribeActivity();
     },
     get token() {
       return currentToken;

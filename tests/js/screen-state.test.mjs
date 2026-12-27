@@ -66,6 +66,7 @@ test("reconnecting is a flag on every room view, and a snapshot while reconnecti
     { type: "snapshot", snapshot: snap({ version: 2 }) }, { type: "connection", value: "open" }]);
   assert.deepEqual([reconnected.view, reconnected.connection, reconnected.snapshot.version], ["playing", "open", 2]);
   assert.throws(() => reduce(lobby, { type: "connection", value: "maybe" }), TypeError);
+  assert.equal(run([...seated, { type: "snapshot", snapshot: snap() }, { type: "connection", value: "paused" }]).connection, "paused");
 });
 
 test("a snapshot after a gap lands on the right view: a finished game, then a new game", () => {

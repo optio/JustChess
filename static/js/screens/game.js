@@ -992,6 +992,16 @@ export function createGameScreen(container, deps = {}) {
         busyClick(button, () => call("onStartNew"));
         item.append(button);
       }
+      if (notice.action === "notifications") {
+        const button = make("button", { className: "btn btn-primary", type: "button", "data-testid": "notifications-turn-on" }, "Turn on");
+        busyClick(button, () => call("onTurnOnNotifications", notice.key));
+        item.append(button);
+      }
+      if (notice.action === "notifications" || notice.action === "dismiss") {
+        const button = make("button", { className: "btn btn-secondary", type: "button", "data-testid": "notice-dismiss" }, notice.action === "dismiss" ? "OK" : "Not now");
+        button.addEventListener("click", () => call("onDismissNotice", notice.key));
+        item.append(button);
+      }
       return item;
     }));
     notices.hidden = list.length === 0;
