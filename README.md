@@ -340,7 +340,7 @@ Credits. All assets are self-hosted and listed with their pinned source and sha2
 
 ## Monitoring
 
-`GET /api/health` answers 200 `{"status":"ok","database":"ok","engine":"available"}` when the database answers and the engine is available, else 503 naming the failing part (no error details). `.github/workflows/monitor.yml` checks Production every 30 minutes (health, a 2 s response limit, homepage content, cron protection) and GitHub emails the owner when a run fails. `.github/workflows/tests.yml` runs the full test suite on every push. Targets: 99% availability per 30 days, 95% of moves delivered within 2 s.
+`GET /api/health` answers 200 `{"status":"ok","database":"ok","engine":"available"}` when the database answers and the engine is available, else 503 naming the failing part (no error details). `.github/workflows/monitor.yml` runs `scripts/check_site.py` against Production: every 30 minutes only the page and its files, which Vercel serves without starting the app, so the database stays asleep; once a day, soon after the maintenance job, also the health answer, a 2 s response limit and the protected routes. A server or database fault can therefore go unseen for up to a day. GitHub emails the owner when a run fails. **The monitor is switched off on GitHub**; to use it, open Actions → monitor → Enable workflow. By hand: `python scripts/check_site.py page|full https://justchess.mijnesite.be`. `.github/workflows/tests.yml` runs the full test suite on every push. Targets: 99% availability per 30 days, 95% of moves delivered within 2 s.
 
 ## Current limitations
 
